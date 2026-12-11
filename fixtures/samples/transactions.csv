@@ -1,0 +1,5 @@
+merchant,date,amount,currency,direction,status,reference
+Demo Garden Cafe,2026-12-01,850.00,INR,debit,success,SYN-PAY-0001
+Demo Taxi,2026-12-02,220.00,INR,debit,failed,SYN-PAY-0002
+Demo Transfer,2026-12-03,500.00,INR,credit,success,SYN-PAY-0003
+Demo Book Shop,2026-12-04,160.00,INR,debit,pending,SYN-PAY-0004

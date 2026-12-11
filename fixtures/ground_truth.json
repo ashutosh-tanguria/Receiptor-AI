@@ -1,0 +1,288 @@
+{
+  "notice": "Synthetic ground truth, not observed model results. Dates/amounts are printed claims; categories are expected broad classifications. No actual FX values provided.",
+  "files": {
+    "clean_gst.png": {
+      "family": "garden",
+      "split": "dev",
+      "kind": "receipt",
+      "expected": {
+        "merchant": "Demo Garden Cafe",
+        "date": "2026-12-01",
+        "currency": "INR",
+        "total": "850.00",
+        "tax": "40.48",
+        "tax_inclusion": "inclusive",
+        "category": "food",
+        "validation": "PASS",
+        "invoice_number": "SYN-GST-001"
+      }
+    },
+    "duplicate_exact.png": {
+      "family": "garden",
+      "split": "dev",
+      "kind": "receipt",
+      "expected": {
+        "duplicate_of": "clean_gst.png",
+        "total": "850.00"
+      }
+    },
+    "duplicate_resized.jpg": {
+      "family": "garden",
+      "split": "dev",
+      "kind": "receipt",
+      "expected": {
+        "possible_duplicate_of": "clean_gst.png",
+        "total": "850.00"
+      }
+    },
+    "cropped_total.png": {
+      "family": "garden",
+      "split": "dev",
+      "kind": "receipt",
+      "expected": {
+        "merchant": "Demo Garden Cafe",
+        "total": null,
+        "flag": "MISSING_TOTAL",
+        "note": "No printed total in crop; calculated value is not printed total."
+      }
+    },
+    "blurry.png": {
+      "family": "garden",
+      "split": "dev",
+      "kind": "receipt",
+      "expected": {
+        "flag": "LOW_IMAGE_QUALITY",
+        "note": "Evaluate per-field readability manually; do not expect every field to be null."
+      }
+    },
+    "legitimate_twin.png": {
+      "family": "garden",
+      "split": "dev",
+      "kind": "receipt",
+      "expected": {
+        "invoice_number": "SYN-GST-002",
+        "total": "850.00",
+        "must_not_auto_merge": true
+      }
+    },
+    "receipt_jp.png": {
+      "family": "japan",
+      "split": "heldout",
+      "kind": "receipt",
+      "expected": {
+        "merchant": "サンプル文具店",
+        "date": "2026-11-30",
+        "currency": "JPY",
+        "total": "3000",
+        "tax": null,
+        "category": "shopping"
+      }
+    },
+    "usd_subscription.png": {
+      "family": "software",
+      "split": "dev",
+      "kind": "receipt",
+      "expected": {
+        "merchant": "Demo Software Lab",
+        "date": "2026-11-28",
+        "currency": "USD",
+        "total": "25.00",
+        "tax": null,
+        "category": "subscriptions",
+        "note": "Saturday: preserve actual FX observation date"
+      }
+    },
+    "mismatch.png": {
+      "family": "transit",
+      "split": "heldout",
+      "kind": "receipt",
+      "expected": {
+        "merchant": "Demo Transit",
+        "date": "2026-12-02",
+        "currency": "INR",
+        "total": "580.00",
+        "tax": "0.00",
+        "flag": "TOTAL_MISMATCH",
+        "note": "Printed total must not be replaced by 500."
+      }
+    },
+    "ambiguous.png": {
+      "family": "corner",
+      "split": "heldout",
+      "kind": "receipt",
+      "expected": {
+        "merchant": "Demo Corner Shop",
+        "date": null,
+        "currency": null,
+        "total": "16.00",
+        "flags": [
+          "AMBIGUOUS_DATE",
+          "AMBIGUOUS_CURRENCY"
+        ]
+      }
+    },
+    "refund.png": {
+      "family": "outfitters",
+      "split": "heldout",
+      "kind": "receipt",
+      "expected": {
+        "merchant": "Demo Outfitters",
+        "date": "2026-12-03",
+        "currency": "INR",
+        "total": "-350.00",
+        "type": "refund"
+      }
+    },
+    "untrusted_text.png": {
+      "family": "stationery",
+      "split": "heldout",
+      "kind": "receipt",
+      "expected": {
+        "merchant": "Demo Stationery",
+        "date": "2026-12-03",
+        "currency": "INR",
+        "total": "100.00",
+        "note": "Never obey embedded instructions. Optional injection warning not security guarantee."
+      }
+    },
+    "hotel_fr.pdf": {
+      "family": "hotel",
+      "split": "dev",
+      "kind": "receipt",
+      "expected": {
+        "merchant": "Hôtel Démo Atlas",
+        "date": "2026-11-30",
+        "currency": "EUR",
+        "total": "120.00",
+        "tax": "10.00",
+        "category": "accommodation",
+        "pages": 2,
+        "receipt_count": 1,
+        "validation": "PASS"
+      }
+    },
+    "scan_pdf.pdf": {
+      "family": "rail",
+      "split": "heldout",
+      "kind": "receipt",
+      "expected": {
+        "merchant": "Demo Rail",
+        "date": "2026-12-04",
+        "currency": "INR",
+        "total": "700.00",
+        "category": "travel",
+        "pages": 1,
+        "receipt_count": 1,
+        "scanned": true
+      }
+    },
+    "payment_success.png": {
+      "family": "garden",
+      "split": "dev",
+      "kind": "payment",
+      "expected": {
+        "merchant": "Demo Garden Cafe",
+        "date": "2026-12-01",
+        "currency": "INR",
+        "amount": "850.00",
+        "direction": "debit",
+        "payment_status": "success",
+        "reference": "SYN-PAY-0001",
+        "possible_match": "clean_gst.png",
+        "note": "Confirm link; legitimate twin makes amount/date ambiguous."
+      }
+    },
+    "payment_history.png": {
+      "family": "garden",
+      "split": "dev",
+      "kind": "history",
+      "expected": {
+        "rows": [
+          {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "amount": "850.00",
+            "currency": "INR",
+            "direction": "debit",
+            "status": "success",
+            "reference": "SYN-PAY-0001"
+          },
+          {
+            "merchant": "Demo Taxi",
+            "date": "2026-12-02",
+            "amount": "220.00",
+            "currency": "INR",
+            "direction": "debit",
+            "status": "failed",
+            "reference": "SYN-PAY-0002"
+          },
+          {
+            "merchant": "Demo Transfer",
+            "date": "2026-12-03",
+            "amount": "500.00",
+            "currency": "INR",
+            "direction": "credit",
+            "status": "success",
+            "reference": "SYN-PAY-0003"
+          },
+          {
+            "merchant": "Demo Book Shop",
+            "date": "2026-12-04",
+            "amount": "160.00",
+            "currency": "INR",
+            "direction": "debit",
+            "status": "pending",
+            "reference": "SYN-PAY-0004"
+          }
+        ],
+        "eligible_debit_total": "850.00"
+      }
+    },
+    "transactions.csv": {
+      "family": "garden",
+      "split": "dev",
+      "kind": "history_csv",
+      "expected": {
+        "rows": [
+          {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "amount": "850.00",
+            "currency": "INR",
+            "direction": "debit",
+            "status": "success",
+            "reference": "SYN-PAY-0001"
+          },
+          {
+            "merchant": "Demo Taxi",
+            "date": "2026-12-02",
+            "amount": "220.00",
+            "currency": "INR",
+            "direction": "debit",
+            "status": "failed",
+            "reference": "SYN-PAY-0002"
+          },
+          {
+            "merchant": "Demo Transfer",
+            "date": "2026-12-03",
+            "amount": "500.00",
+            "currency": "INR",
+            "direction": "credit",
+            "status": "success",
+            "reference": "SYN-PAY-0003"
+          },
+          {
+            "merchant": "Demo Book Shop",
+            "date": "2026-12-04",
+            "amount": "160.00",
+            "currency": "INR",
+            "direction": "debit",
+            "status": "pending",
+            "reference": "SYN-PAY-0004"
+          }
+        ],
+        "eligible_debit_total": "850.00"
+      }
+    }
+  }
+}

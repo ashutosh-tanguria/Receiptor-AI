@@ -1,0 +1,11 @@
+# Phase handoff
+- Phase and IST timestamp:
+- Git revision / status:
+- Goal and actual implementation:
+- Commands + exit status (unit/mock/live distinguished):
+- Acceptance IDs passed/failed/not run:
+- Model IDs / quota observations (no secrets):
+- Measured results and sample counts:
+- Known defects, blockers and limitations:
+- Owner action needed (if any):
+- Remaining time and next prioritized tasks:

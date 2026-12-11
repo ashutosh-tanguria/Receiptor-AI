@@ -1,0 +1,19 @@
+# 00 — Product contract
+
+**Receiptor AI** — Self-verifying multimodal expense intelligence & reconciliation agent. Tagline: Every expense. Every number. Every source. Primary persona: student treasurer or freelancer reporting multi-country expenses; small teams second. User chooses workspace, reporting currency and period; uploads mixed receipt images/PDFs; reviews fields and flags; asks questions; exports an auditable ledger. No external bank access. An incoming transaction is not automatically an expense.
+
+## Official requirements and judging
+Official PS-02 page and rules checked Dec 12, 2026 IST (links in sources). M1 mixed batch input (JPG/PNG/screenshots/PDF); M2 merchant, date, currency, total, visible tax, category; M3 real historical exchange rates to selected currency; M4 duplicate, unreadable, missing and line-total mismatch flags; M5 per-field confidence and corrections; M6 spending Q&A with receipt references; M7 downloadable CSV or PDF. No invented financial numbers, conversion in code, sample/public test data. Judging: working 30%, AI 25%, engineering 20%, usefulness 15%, demo 10%; functionality tie-break. Solo original project built during window, one entry, disclose AI assistance and external libraries; public GitHub, live app, <=3 min video, short description, AI for work track. Keep links live until results Dec 20. Official deadline Dec 13 21:00 IST. Code after cutoff not considered. See `08_RELEASE.md`.
+
+## User journeys
+1. Guest starts isolated workspace, selects INR/USD/EUR or supported currency, optionally period. Demo mode clearly labeled. Upload batch and see per-file acceptance and live job status. Allow independent retries, no all-or-nothing batch.
+2. OCR/PDF text + model extraction + validation → selectively re-read uncertain fields → review queue. Open source preview with real matching evidence, confidence reason, flags, original/edited values. User corrects, confirms or leaves unresolved. A receipt may contain some readable fields even when total missing.
+3. Detect duplicate records and choose keep/exclude/restore. Fetch historical reference FX; display original amount, date, observed rate date, rate, provider and converted amount. Report unavailable FX honestly.
+4. Ledger and Insights present verified, provisional, excluded and unknown states separately; proof drawer explains calculations with included receipt references. Assistant uses authorized typed read-only tools and deterministic facts. CSV uses same snapshot; review rows visible.
+5. Extension: user uploads synthetic UPI payment screenshot or history screenshot/CSV; normalize successful debits, credits/refunds, failed/pending status; reconcile receipt evidence with same underlying payment without summing twice. Suggest trips/events using explicit dates or source-supported location/merchant only; user confirms. Optional, not part of official requirement beyond receipt screenshots.
+
+## Priority
+P0: M1–M7, core evidence/confidence, honest totals, corrections, isolation, persistence, live deploy. P1-essential: bounded selective verification, proof chips, Chaos Pack, basic evaluation and good verify UI. P1-additional: trust meter, charts, simple policy, audit timeline, perceptual hash, payment single screenshot then safe cross-document matching; history screenshot/CSV after match design and P0. P2: trip/event grouping, PDF export, cost splits, Telegram upload, multi-receipt PDF split, policy anomaly signals. Cut P2 first; no bank integration, arbitrary SQL, RAG/vector DB or payment initiation. Do not conflate matching with duplicate detection or claim universal coverage.
+
+## Product promise
+Source evidence + deterministic validation + human correction, not certified audit or accounting advice. No unproven claims of uniqueness, perfect accuracy, zero cost or expected prize. All measured numbers must be reproducible.

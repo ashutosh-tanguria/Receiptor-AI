@@ -1,0 +1,2 @@
+fixtures/samples/*.pdf binary
+fixtures/samples/transactions.csv -text whitespace=cr-at-eol
