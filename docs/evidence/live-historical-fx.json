@@ -1,0 +1,43 @@
+{
+  "captured_during": "2026-12-12 IST G0 feasibility",
+  "requests": [
+    {
+      "base": "USD",
+      "quote": "INR",
+      "requested_date": "2026-11-28",
+      "observed_date": "2026-11-28",
+      "rate": "92.69",
+      "provider_count": 62,
+      "http": 200,
+      "curl_seconds": "1.161515"
+    },
+    {
+      "base": "EUR",
+      "quote": "INR",
+      "requested_date": "2026-11-30",
+      "observed_date": "2026-11-30",
+      "rate": "101.18",
+      "provider_count": 62,
+      "http": 200,
+      "curl_seconds": "1.340178"
+    },
+    {
+      "base": "JPY",
+      "quote": "INR",
+      "requested_date": "2026-11-30",
+      "observed_date": "2026-11-30",
+      "rate": "0.5801",
+      "provider_count": 62,
+      "http": 200,
+      "curl_seconds": "1.121201"
+    }
+  ],
+  "identity": {
+    "base": "INR",
+    "quote": "INR",
+    "rate": "1",
+    "source": "identity",
+    "network_call": false
+  },
+  "later_retry_note": "A later HTTPX verification request timed out. The application retains pending FX on timeouts."
+}

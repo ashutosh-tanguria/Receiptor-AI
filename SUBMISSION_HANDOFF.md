@@ -1,0 +1,50 @@
+# Receiptor AI submission handoff
+
+**Source** [ashutosh-tanguria/edvince-hackathon](https://github.com/ashutosh-tanguria/edvince-hackathon)
+
+**Public app** Awaiting owner deployment and live smoke. Use [the deployment guide](docs/DEPLOYMENT.md) when the service accounts are ready.
+
+**Engineering revision** [fab265d](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/fab265d5ca569337b8bb46c751fbed6cf2eb281f). After deploying, record the exact service revisions and verified public URLs in the owner’s submission.
+
+**Deadline** Sunday, December 13, 2026 at 21:00 IST. Target 19:30 IST. Verify registration and keep links accessible through results. [Official event](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026), [Official PS-02](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2), [Official rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules).
+
+## Requirement checks
+
+| Official requirement | Local result | Hosted verification |
+| --- | --- | --- |
+| Batch JPG, PNG, screenshot and PDF upload | Mixed synthetic inputs, partial rejection and persisted processing passed | Pending |
+| Merchant, date, amount, currency, visible tax and category | Genuine OCR and structured rules tested. Gemini, Groq and OpenRouter adapters are implemented | Free-tier account eligibility and live model image/PDF calls pending |
+| Historical conversion into reporting currency | Real Frankfurter v2 USD, EUR and JPY to INR. Decimal and stale-date checks passed | Pending |
+| Duplicate, unreadable and inconsistency detection | Exact repeat held out, cropped total stays unknown, mismatch flagged | Pending |
+| Confidence and field corrections | Genuine preview highlighting and edit revision passed | Pending |
+| Spending questions and receipt citations | Typed local interpretation, deterministic totals and clickable citations passed | AI planner and public browser pending |
+| CSV report | Shared snapshot fingerprint and subtotal reconciliation passed | Pending |
+
+Implemented extras include the conditional LangGraph verification path, source evidence review, Proof Chips, Trust Meter, receipt history, the synthetic Chaos Pack, interactive spending breakdowns, and light/dark appearance. Provider retries and the one-reread path passed controlled tests. OCR regression has 48/48 labeled checks across 11 synthetic development documents, with four routed to review. See the [recorded evidence](docs/evidence/README.md). The live A/C evaluation, production persistence and public cold-start checks need owner provisioning. Payment reconciliation is deferred.
+
+## Short description
+
+Receiptor AI helps freelancers and treasurers convert receipt batches into an expense ledger they can trace. It reads images and PDFs, links extracted fields to the source and routes uncertain claims for review. Historical currency conversion and totals run in deterministic code. Users can correct fields, ask spending questions linked to receipts, and export a CSV from the same snapshot.
+
+## Three-minute demo
+
+| Time | Show |
+| --- | --- |
+| 0:00–0:20 | Open the public app and explain the expense-reporting problem. |
+| 0:20–0:45 | Upload a clean receipt, foreign PDF, cropped file and exact repeat to a fresh workspace. Cut loading time honestly if needed. |
+| 0:45–1:25 | Open Verification Studio. Highlight a printed amount, review the crop, and correct or confirm a field. |
+| 1:25–1:55 | Open a proof. Compare the original claim, historical FX date, verified total and held rows. |
+| 1:55–2:25 | Ask about food or travel spending, then open a cited receipt. |
+| 2:25–2:45 | Download CSV and show the matching snapshot fingerprint. |
+| 2:45–3:00 | Summarize the measured regression results and the actual live model used. |
+
+Use the synthetic originals, hide account/credential screens and show only live checks actually run.
+
+## Owner checklist
+
+- [ ] Confirm registration, enable one verified free provider and record the configured model.
+- [ ] Provision private Supabase storage and deploy the API and frontend using the free-eligible accounts.
+- [ ] Run the hosted smoke with `--require-live`; verify the deployed URLs, free-host cold start and source access in incognito.
+- [ ] Run the paired model evaluation while quota permits and save the measured output. Update the final gate status and link the deployed revision.
+- [ ] Record and publish the demo video within three minutes.
+- [ ] Submit once through the registered owner account and verify confirmation before the deadline.

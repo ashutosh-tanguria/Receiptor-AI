@@ -1,28 +1,81 @@
-# Receiptor AI — Codex build pack
+# Receiptor AI
 
-**Edvinci AI Hackathon 2026 · PS-02 / AI for work · solo**
+Receiptor AI turns receipt images and PDFs into a source-linked expense ledger. It helps freelancers, treasurers and small teams review expenses in a common reporting currency, answer spending questions, and export the figures and receipt references used in those answers.
 
-This is an execution specification and synthetic fixture pack, not an implemented application. Start a new repository during the hackathon. The official window is Dec 11, 2026 21:00 IST to Dec 13, 2026 21:00 IST; target submitting by **Dec 13 19:30 IST**. Recompute available time on startup. No promise of completion or wins; actual API access and deployment must be demonstrated.
+Edvinci AI Hackathon 2026 · AI for Work · PS-02 · Solo entry. [Authorized source repository](https://github.com/ashutosh-tanguria/edvince-hackathon), [Competition rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules).
 
-## Start here (owner)
-1. Extract this folder under `~/Projects/Receiptor-AI` (or any new empty project directory). Open the extracted root itself in Codex CLI or VS Code. `AGENTS.md` must be visible at the workspace root.
-2. Set up Google AI Studio, Supabase, GitHub, Vercel and Render accounts; Groq is optional. See `specs/02_STACK_SETUP.md`. Copy `.env.example` to `.env.local` or follow the application's generated env instructions. Do not put keys into the chat, public repo or frontend. Avoid paid services. If credentials are not ready, Codex can do local deterministic work but cannot certify live integration.
-3. Paste **the entire `prompts/START_CODEX.md`** into a fresh Codex session, with the folder open. It directs Codex to implement the product, not merely return another plan.
-4. Review `BUILD_STATUS.md` between phases. If the session closes, reopen the same folder and paste `prompts/RESUME_CODEX.md`.
-5. Owner performs external account sign-ins, secret provisioning, public repo/deploy authorization, recording and actual submission. Codex should prepare commands and continue unblocked work rather than invent completion. Do not provide secrets in the prompt.
+The local app processes newly uploaded files using genuine Tesseract OCR and rules. The synthetic Chaos Pack exercises the same source path. Hosted AI inference, Supabase and the public application require owner setup. [Owner setup](OWNER_SETUP.md), [Build status](BUILD_STATUS.md).
 
-## Reading order (agent)
-`AGENTS.md` → `specs/00_PRODUCT.md` → `specs/01_BUILD_PLAN.md` → `specs/02_STACK_SETUP.md` → `specs/03_PIPELINE.md` → `specs/04_LEDGER_PAYMENTS.md` → `specs/05_API_DATA_SECURITY.md` → `specs/06_UI_UX.md` → `specs/07_TEST_EVAL.md` → `specs/08_RELEASE.md`. Read `fixtures/README.md` and `fixtures/ground_truth.json` before tests. Use `templates/` for handoff and public README. The Claude report in `reference/` is historical context only; the final specs override it. `reference/SOURCES.md` records primary documentation and unverified items.
+## Run locally
 
-## Locked goal
-Build a real, publicly accessible receipt-to-expense-report web application. Signature capabilities: source-backed field confidence, bounded selective verification, honest totals, proof chips, grounded spending assistant and optional payment screenshot/history reconciliation. No bank login or live financial account linking. All financial arithmetic deterministic; no guessed financial numbers. Prefer a small reliable product over a large incomplete one.
+Tested with Node 22.22.1, Python 3.12.14, uv 0.13.10 and Tesseract 5.5.0. Install Tesseract with English, French, Hindi and Japanese packs on your host. The local workspace uses SQLite and persists in `.receiptor/`. Run the API and Next.js frontend in two terminals from the repository root.
 
-## What is included
-- Agent rules, execution/resume prompts, phased gates and explicit feature cut order.
-- Product, model, financial, payment reconciliation, data/API, UI and security specs.
-- Reproducible acceptance criteria, evaluation design, deployment and demo checklist.
-- Original synthetic JPG/PNG/PDF/CSV fixtures and labeled expectations (not measured extraction results), including multilingual, payment history, duplicate, tax and unreadable cases.
-- Source links, Claude reference, environment template and build-state template.
+```sh
+uv sync --project apps/api --python 3.12 --frozen
+npm --prefix apps/web ci
 
-## Not included
-No production application, real credentials, verified live API results, deployed services or fabricated benchmarks. The agent must implement and test those. The synthetic fixtures are planning/test assets, not real bills and never proof of payment. Do not represent seeded data as live processing.
+# Terminal 1
+scripts/dev-ocr.sh uv --directory apps/api run --frozen uvicorn receiptor.main:app --host 127.0.0.1 --port 8000 --no-access-log
+
+# Terminal 2
+npm --prefix apps/web run dev -- --hostname 127.0.0.1
+```
+
+Open [the local UI](http://localhost:3000). To enable external providers, fill a gitignored root `.env` using [.env.example](.env.example) and confirm free eligibility with the account owner. Put only `NEXT_PUBLIC_API_BASE_URL` in `apps/web/.env.local` if using a different backend origin. The [deployment guide](docs/DEPLOYMENT.md) covers Render, PostgreSQL, Supabase and Vercel.
+
+## Try the workflow
+
+1. Choose **Try the Chaos Pack** to load the supplied synthetic documents, or **Start workspace** and batch upload JPG, PNG and PDF samples from [fixtures/samples](fixtures/samples).
+2. In **Verification Studio**, use a field’s source control to jump to the OCR region or supporting PDF text. Review unresolved fields and edit or confirm values. Exact copies are preserved and counted once.
+3. Open the **Verified spending** proof on Overview. Follow a receipt, inspect its historical FX, and compare the fingerprint with the report.
+4. Ask **How much did I spend on food?** in Assistant and follow a citation. In Reports, download a CSV containing verified, provisional, excluded and unresolved entries.
+
+Screenshots from the local production build. [Overview](docs/evidence/desktop-overview.png), [Verification Studio](docs/evidence/desktop-studio.png), [Proof drawer](docs/evidence/desktop-proof.png), [Mobile review](docs/evidence/mobile-studio.png).
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Next.js workspace] --> B[FastAPI intake and durable job]
+    B --> C[PDFium and Tesseract]
+    C --> D[Structured extraction]
+    D --> E[Source matching and Decimal checks]
+    E -->|Uncertain fields| F[One targeted reread]
+    F --> G[Resolve or request human review]
+    E -->|Evidence-supported| G
+    G --> H[Historical FX and duplicate policy]
+    H --> I[Canonical ledger snapshot]
+    I --> J[Overview, proof, assistant and CSV]
+```
+
+The Gemini, Groq and OpenRouter adapters use validated structured responses and are selected by capability. Image-only PDFs are rendered as bounded pages for vision and OCR. The graph limits targeted rereads to one per receipt. Printed amounts require matching source context for high confidence. The assistant maps questions to validated read-only query parameters and renders amounts from the same ledger used by CSV.
+
+Frankfurter v2 supplies historical reference rates. Per-receipt conversion uses Decimal and ISO currency precision with half-up rounding. The proof drawer records requested and observed dates and the reference source. Snapshot fingerprints identify the row revisions and reporting scope used across outputs.
+
+## Verification
+
+```sh
+scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q
+uv --directory apps/api run --frozen ruff check receiptor tests ../../scripts
+npm --prefix apps/web run lint
+npm --prefix apps/web run typecheck
+npm --prefix apps/web run build
+npm --prefix apps/web exec -- playwright install chromium
+npm --prefix apps/web run test:e2e
+scripts/dev-ocr.sh apps/api/.venv/bin/python scripts/evaluate.py --synthetic-only
+```
+
+- Eighteen backend tests and three production Chromium journeys passed. Browser views covered desktop, tablet and mobile. [Verification evidence](docs/evidence/README.md)
+- Local fresh-input smoke passed six judge-style checks across six files, including a new synthetic JPG, scanned and native PDFs, live USD/EUR reference rates, revision fencing, citation and CSV reconciliation. [Smoke results](docs/evidence/local-smoke.json)
+- Genuine OCR matched 48 labeled field checks across 11 synthetic fixtures used during development. Four documents were routed to review. This measures a regression set. Separate held-out and hosted model results remain open. [OCR results](docs/evidence/ocr-regression.json)
+- After adding a verified free provider, run `scripts/dev-ocr.sh apps/api/.venv/bin/python scripts/evaluate.py --mode paired --synthetic-only` to measure single-pass and selective extraction on shared primary responses. Account quota may limit the run.
+
+## Privacy and known limits
+
+Use synthetic or explicitly permitted samples. Configured providers can receive rendered receipt pages or OCR text under their data terms. Guest authorization persists in this tab. Workspaces can be deleted and expire after 10 days. Public mode requires HTTPS, PostgreSQL and a private Supabase bucket. Confidence is heuristic, and FX rates are reporting references. Heavily blurred documents, ambiguous formatting and multiple unrelated receipts in one PDF can require human review. Payment and credit documents are held outside spending. Payment reconciliation and transaction history imports are deferred.
+
+## Attribution and AI assistance
+
+The owner supplied the original product direction, development pack and synthetic fixtures. The pack includes a Claude-generated planning blueprint. OpenAI Codex implemented the application during the competition window, including frontend, backend, tests, design and deployment preparation. [Supplied technical references](reference/SOURCES.md)
+
+Main dependencies include Next.js and React (MIT), Tailwind CSS (MIT), Lucide (ISC), FastAPI (MIT), Pydantic (MIT), SQLAlchemy (MIT), LangGraph (MIT), Google Gen AI SDK (Apache-2.0), Tesseract (Apache-2.0), Pillow (HPND), and PDFium/pypdfium2 (BSD/Apache-2.0 licensing and bundled notices). The Inter and Instrument Serif typefaces use SIL OFL 1.1. Synthetic receipt data came from this pack. No external receipt corpus is bundled. [PDFium licensing](https://github.com/pypdfium2-team/pypdfium2), [Frankfurter data and methodology](https://frankfurter.dev/methodology/).

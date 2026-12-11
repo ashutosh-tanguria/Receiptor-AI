@@ -1,20 +1,29 @@
 # Receiptor AI build status
 
-Checkpoint 2026-12-12T02:18:44+05:30 IST. Official deadline Dec 13 at 21:00 IST, owner target 19:30 IST.
+Checkpoint 2026-12-12 02:36 IST. The Dec 13 deadline is 21:00 IST and the owner target is 19:30 IST. [Official rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules)
+
+Engineering revision `fab265d5ca569337b8bb46c751fbed6cf2eb281f` was pushed to the authorized public [GitHub main branch](https://github.com/ashutosh-tanguria/edvince-hackathon).
 
 | Gate | State | Evidence |
 | --- | --- | --- |
-| G0 feasibility | Local OCR, PDF and live FX checked. AI gate open. | Tesseract 5.5.0 with eng/fra/hin/jpn. Real Frankfurter requests reached USD, EUR and JPY to INR on fixture dates. Provider credentials absent. |
-| G1 vertical slice | Implemented locally | Next.js workspace and FastAPI intake, private originals, durable jobs, receipt inspection and CSV. Four backend tests passed on Python 3.12.14, including real OCR on JPG/PNG, scanned PDF and native PDF. Desktop/mobile browser gate in progress. |
-| G2 money and review | Implemented locally, expanded regression pending | Decimal validation, historical FX cache, review edits, duplicate decisions, canonical proof/CSV tested in local flow. |
-| G3 agent and assistant | Implemented locally, live integration pending | Conditional LangGraph, source matching, bounded adapters, typed read-only assistant. Provider failure and routing test coverage being expanded. |
-| G4 public P0 | Blocked | Hosted AI, Supabase and deployment account credentials required. |
-| G5 evaluation | In progress | OCR regression ran against seven fixture documents. Live model benchmarking requires owner credentials. |
-| G6 payments | Deferred | Entry after live P0 per numbered specs. |
-| G7 release | In progress | Owner setup recorded. Deployment configuration, hosted smoke and release handoff pending. |
+| G0 feasibility | OCR, PDFium and real FX checked. Live AI open. | Tesseract 5.5.0 with eng/fra/hin/jpn. Real Frankfurter v2 accepted current fixture pairs and a Saturday request. No provider credential or quota access. |
+| G1 vertical slice | Local verified. Hosted gate open. | Fresh original uploads, persistent SQLite jobs, scoped previews, display and CSV verified. PostgreSQL and Supabase await credentials. |
+| G2 money and review | Local verified | Decimal rules, printed-claim mismatch, tax components, historical-rate constraints, exact duplicates, manually confirmed values, revisions and canonical totals exercised. FX retries persist and stop after three automatic attempts per key. |
+| G3 agent and assistant | Local and test-double checks passed. Live provider gate open. | Conditional LangGraph with JSON-serializable state, real OCR sourcing, one targeted call, bounded fallback, typed query scopes and cited totals. Test-double records are confined to tests. |
+| G4 UI and public P0 | Local production UI verified. Public gate blocked. | Desktop 1440×900, mobile 390×844 and tablet 820×1180 Chromium journeys and screenshot inspection. Owner hosting access is required. |
+| G5 evaluation and Chaos Pack | Local regression complete. Live benchmark open. | 11 synthetic development fixtures, 48/48 labeled field checks, four reviews. Paired single/selective runner requires confirmed free provider access. |
+| G6 payments | Deferred by live gate | Identified payment and refund-direction exceptions are held outside spending. Reconciliation and imports are outside this local release. |
+| G7 release | Source and handoff ready. Public smoke and submission pending. | Locked dependencies, migration and hosting configuration, local setup, smoke, documentation and storyboard. |
 
-- Local tests: four backend checks and frontend typecheck passed. Commands are listed in the README.
-- Live FX: HTTP 200 for USD→INR 2026-11-28 (92.69), EUR→INR 2026-11-30 (101.18) and JPY→INR 2026-11-30 (0.5801), with provider records. These are reference rates.
-- Git base revision: a1b1081, pushed to authorized GitHub main. Current implementation follows in the next milestone commit.
-- No model ID selected for live use. Public OpenRouter catalog had explicitly free vision routes, with account inference untested. No public app URL.
-- Next: exercise provider routing and browser journeys, inspect responsive screenshots, prepare production deployment and submission handoff.
+## Recorded checks
+
+- `scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q` — exit 0, 18 passed. Uses genuine Tesseract/PDFium, SQLite transactions and explicitly mocked provider replies and failures.
+- Backend Ruff check and format check — exit 0. Next.js ESLint, type check and production build — exit 0. npm production dependency audit — zero reported vulnerabilities at execution.
+- `npm --prefix apps/web run test:e2e` with available Chromium headless shell 1255 — three local browser flows. Walkthrough includes partial batch acceptance, preview evidence, manual correction, proof, assistant citation, export, refresh, mobile keyboard interaction and dark appearance.
+- `scripts/smoke.py --synthetic-only --cleanup` — six local checks passed on six uploads, including a freshly generated JPG and live Frankfurter USD/EUR rates. A transient FX timeout on an earlier run was addressed by persisted retries and waiting for pending rates during smoke.
+- `scripts/evaluate.py --mode ocr --synthetic-only` — exit 0. Synthetic development regression, no hosted inference. Exact case-level output and viewport screenshots are under [docs/evidence](docs/evidence/README.md).
+- Fixture hashes match the supplied package. Staged files were scanned for key-like patterns before pushes. No test key or private receipt is committed.
+
+## Remaining owner actions
+
+Provision one free-eligible provider, private Supabase storage and the Render/Vercel services. Run the [hosted verification](docs/DEPLOYMENT.md), then fill the public links, record the demo and submit through the registered owner account. Docker and hosted persistence remain unverified in the workspace. [Owner setup](OWNER_SETUP.md), [Submission handoff](SUBMISSION_HANDOFF.md).
