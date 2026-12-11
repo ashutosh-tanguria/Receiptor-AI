@@ -2,7 +2,7 @@ export type Workspace = {
   id: string; token: string; name: string; reporting_currency: string;
   period_start: string | null; period_end: string | null; demo: boolean; revision: number;
 };
-export type Inclusion = "verified" | "provisional" | "unknown" | "fx_pending" | "possible_duplicate" | "excluded" | "processing" | "outside_period";
+export type Inclusion = "verified" | "provisional" | "unknown" | "fx_pending" | "possible_duplicate" | "excluded" | "processing" | "outside_period" | "payment_held";
 export type Fx = {
   id: string; base: string; quote: string; requested_date: string; observed_date: string;
   rate: string; source: string; providers: { key?: string; date?: string; rate?: string }[]; fetched_at: string | null;
@@ -19,6 +19,7 @@ export type Usage = { provider: string; model: string; actual_model?: string; pu
 export type Snapshot = {
   fingerprint: string; currency: string; period_start: string | null; period_end: string | null;
   rows: Row[]; counts: Record<Inclusion, number>; totals: Record<"verified" | "provisional" | "refunds", string>;
+  evidence_counts: {evaluated: number; source_backed: number; human_confirmed: number};
   series: Record<"categories" | "dates", {label: string; amount: string}[]>; usage: Usage[];
 };
 export type Field = {
@@ -42,7 +43,7 @@ export type Ready = { status: string; ocr: boolean; ai_configured: boolean; mode
 
 export const statusLabels: Record<Inclusion, string> = {
   verified: "Verified", provisional: "Needs review", unknown: "Unknown amount or date", fx_pending: "FX pending",
-  possible_duplicate: "Possible duplicate", excluded: "Excluded duplicate", processing: "Processing", outside_period: "Outside period",
+  possible_duplicate: "Possible duplicate", excluded: "Excluded duplicate", processing: "Processing", outside_period: "Outside period", payment_held: "Payment or credit held",
 };
 export const categories = ["food", "travel", "accommodation", "shopping", "subscriptions", "office", "other"];
 export const currencies = ["INR", "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "SGD", "AED", "KWD"];

@@ -133,11 +133,13 @@ export function Overview({snapshot, proof, filter, open, goInbox}: {
     <div className="compact-grid"><section className="panel"><div className="panel-head"><div><h2>Held out of spending</h2><p>Source records stay in the ledger</p></div></div>
       <div className="kv"><button onClick={() => proof("excluded")}>Excluded duplicate records <strong>{snapshot.counts.excluded}</strong></button>
         <button onClick={() => proof("possible_duplicate")}>Possible duplicates <strong>{snapshot.counts.possible_duplicate}</strong></button>
+        <button onClick={() => proof("payment_held")}>Payment or credit held <strong>{snapshot.counts.payment_held}</strong></button>
         <button onClick={() => proof("processing")}>Processing <strong>{snapshot.counts.processing}</strong></button></div>
     </section>
     <section className="panel"><div className="panel-head"><div><h2>Trust Meter</h2><p>Recorded calls in this workspace</p></div><ChartNoAxesColumn size={18}/></div>
       <div className="kv"><p>Extraction attempts <strong>{calls.filter(call => call.purpose === "extract").length}</strong></p>
         <p>Targeted rereads <strong>{calls.filter(call => call.purpose === "verify").length}</strong></p>
+        <p>Source-backed critical fields <strong>{snapshot.evidence_counts.source_backed} / {snapshot.evidence_counts.evaluated}</strong></p>
         <p>Model route <strong>{calls.length ? [...new Set(calls.map(call => call.provider))].join(", ") : "No model calls"}</strong></p></div>
     </section></div>
   </div>;
@@ -156,20 +158,23 @@ export function Reports({snapshot, proof, exportFile, busy}: {
   </div>;
 }
 
-export function ProofDrawer({data, kind, error, close, open}: {
+export function ProofDrawer({data, kind, error, close, open, fingerprint, refresh}: {
   data: Proof | null; kind: Inclusion; error: string; close: () => void; open: (id: string) => void;
+  fingerprint?: string; refresh: () => void;
 }) {
   const isAmount = kind === "verified" || kind === "provisional";
   return <Dialog title={kpis.find(kpi => kpi.kind === kind)?.name || statusLabels[kind]} onClose={close} wide>
     {error ? <Notice>{error}</Notice> : !data ? <Spinner label="Loading financial proof…"/> : <div className="stack">
-      {data.stale && <Notice tone="note">The ledger changed while this proof was opening. Showing the latest snapshot.</Notice>}
+      {fingerprint && data.fingerprint !== fingerprint ? <Notice tone="note">
+        The ledger has changed. <button className="text-button" onClick={refresh}>Refresh proof</button>
+      </Notice> : data.stale && <Notice tone="note">The ledger changed while this proof was opening. Showing the latest snapshot.</Notice>}
       <div className="proof-hero"><strong>{isAmount ? currencyText(data.totals[kind], data.currency) : data.counts[kind]}</strong>
         <p>{isAmount ? data.method : "Receipts with this inclusion status in the selected period."}</p></div>
       <h3>{isAmount ? "Contributing receipts" : "Source receipts"}</h3>
       {data.included.length ? <ul className="proof-rows">{data.included.map(row => <li key={row.id}>
         <button className="text-button" onClick={() => open(row.id)}>{row.merchant || row.filename} <ArrowUpRight size={14}/></button>
         <strong className="tabular">{currencyText(row.converted, data.currency)}</strong>
-        <small>{row.fx ? `${currencyText(row.total, row.currency)} × ${row.fx.rate} · ${row.fx.source} · ${row.fx.observed_date}` : row.filename}</small>
+        <small>{row.fx ? `${currencyText(row.total, row.currency)} × ${row.fx.rate} · ${row.fx.source} · Requested ${row.fx.requested_date} · Observed ${row.fx.observed_date}` : row.filename}</small>
       </li>)}</ul> : <p className="muted">No receipts in this group.</p>}
       {!!data.other.length && <details><summary>Other receipts ({data.other.length})</summary><ul className="proof-rows">{data.other.map(row =>
         <li key={row.id}><button className="text-button" onClick={() => open(row.id)}>{row.merchant || row.filename}</button><Status row={row}/></li>)}</ul></details>}

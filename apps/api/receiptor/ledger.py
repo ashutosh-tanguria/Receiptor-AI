@@ -12,7 +12,7 @@ from .finance import rounded
 from .fx import convert, fx_key, identity
 from .schema import number
 
-POLICY = "receiptor-1"
+POLICY = "receiptor-2"
 TOTALS = (
     "verified",
     "provisional",
@@ -22,6 +22,7 @@ TOTALS = (
     "excluded",
     "processing",
     "outside_period",
+    "payment_held",
 )
 
 
@@ -145,20 +146,22 @@ def make_snapshot(session, workspace: Workspace) -> dict:
         )
         if out:
             status = "outside_period"
-        elif any(
-            c["decision"] == "confirm" or (c["reason"] == "exact" and c["decision"] != "keep_both")
-            for c in candidate
-        ):
+        elif any(c["decision"] == "confirm" or c["reason"] == "exact" for c in candidate):
             status = "excluded"
         elif job.state in ("queued", "processing"):
             status = "processing"
+        elif (
+            receipt.result.get("metadata", {}).get("document_kind") in ("payment", "history")
+            or "REFUND_DIRECTION_REVIEW" in flags
+        ):
+            status = "payment_held"
         elif any(c["decision"] is None for c in candidate):
             status = "possible_duplicate"
         elif total is None or pair is None:
             status = "unknown"
         elif not rate:
             status = "fx_pending"
-        elif flags or job.state != "done":
+        elif flags or (job.state != "done" and not receipt.result.get("human_reviewed")):
             status = "provisional"
         else:
             status = "verified"
@@ -197,7 +200,19 @@ def make_snapshot(session, workspace: Workspace) -> dict:
                 },
             }
         )
-    return snapshot_result(workspace, result, counts, arithmetic_total)
+    snapshot = snapshot_result(workspace, result, counts, arithmetic_total)
+    critical = [
+        receipt.fields.get(name, {})
+        for receipt, _, job in rows
+        if job.state not in ("queued", "processing")
+        for name in ("merchant", "date", "currency", "total")
+    ]
+    snapshot["evidence_counts"] = {
+        "evaluated": len(critical),
+        "source_backed": sum(field.get("status") == "supported" for field in critical),
+        "human_confirmed": sum(field.get("status") == "confirmed" for field in critical),
+    }
+    return snapshot
 
 
 def snapshot_result(workspace: Workspace, rows: list[dict], counts: dict, arithmetic_total: dict) -> dict:
@@ -234,10 +249,14 @@ def snapshot_result(workspace: Workspace, rows: list[dict], counts: dict, arithm
         for grouped, label in ((by_category, row["category"]), (by_date, row["date"])):
             grouped[label] = grouped.get(label, Decimal(0)) + amount
     series = {
-        "categories": [{"label": key, "amount": rounded(amount, workspace.currency)}
-                       for key, amount in sorted(by_category.items(), key=lambda item: -abs(item[1]))],
-        "dates": [{"label": key, "amount": rounded(amount, workspace.currency)}
-                  for key, amount in sorted(by_date.items())],
+        "categories": [
+            {"label": key, "amount": rounded(amount, workspace.currency)}
+            for key, amount in sorted(by_category.items(), key=lambda item: -abs(item[1]))
+        ],
+        "dates": [
+            {"label": key, "amount": rounded(amount, workspace.currency)}
+            for key, amount in sorted(by_date.items())
+        ],
     }
     return {
         **scoped,

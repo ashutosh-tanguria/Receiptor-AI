@@ -95,3 +95,25 @@ test("mobile upload, stacked source review, navigation and keyboard interaction"
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
+
+test("tablet demo, interactive chart and persistent dark appearance", async ({page}) => {
+  await page.setViewportSize({width:820,height:1180});
+  await page.goto("/");
+  await page.getByRole("button",{name:"Try the Chaos Pack"}).click();
+  await expect(page.getByRole("heading",{name:"Spending overview"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"View inbox"})).toBeEnabled();
+  await expect(page.getByRole("button",{name:"View verified spending proof"})).toBeVisible();
+  await page.getByRole("button",{name:"Date",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Date",exact:true})).toHaveAttribute("aria-pressed","true");
+  await page.getByRole("button",{name:/^2026-12-01/}).click();
+  await expect(page.getByText("across verified sources")).toBeVisible();
+  await page.getByRole("button",{name:"INR",exact:true}).click();
+  await page.getByLabel("Appearance").selectOption("dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+  await page.keyboard.press("Escape");
+  await screenshot(page,"tablet-dark-overview.png");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+  await expect(page.getByRole("heading",{name:"Spending overview"})).toBeVisible();
+});

@@ -25,7 +25,7 @@ export function Empty({title, message, action}: {title: string; message: string;
 
 export function Status({row}: {row: Row}) {
   const state = row.job.state;
-  const label = row.inclusion === "excluded" ? statusLabels.excluded :
+  const label = row.inclusion === "excluded" || row.inclusion === "verified" ? statusLabels[row.inclusion] :
     state === "queued" ? "Queued" : state === "retryable" ? "Can retry" : state === "failed" ? "Processing failed" : statusLabels[row.inclusion];
   const tone = label === "Verified" ? "good" : label.includes("failed") ? "red" : label === "Processing" || label === "Queued" ? "blue" :
     row.inclusion === "excluded" || row.inclusion === "outside_period" ? "neutral" : "warn";
@@ -49,19 +49,19 @@ export function Dialog({title, children, onClose, wide = false}: {
   </dialog>;
 }
 
-export function Landing({onStart, waiting, error}: {
-  onStart: (demo: boolean) => void; waiting: boolean; error: string;
+export function Landing({onStart, waiting, error, hydrating = false}: {
+  onStart: (demo: boolean) => void; waiting: boolean; error: string; hydrating?: boolean;
 }) {
   return <main className="landing">
-    <div className="landing-nav"><Brand/><button className="button secondary" onClick={() => onStart(false)} disabled={waiting}>Open workspace <ArrowUpRight size={15}/></button></div>
+    <div className="landing-nav"><Brand/><button className="button secondary" onClick={() => onStart(false)} disabled={waiting || hydrating}>Open workspace <ArrowUpRight size={15}/></button></div>
     <div className="landing-hero">
       <section className="pitch">
         <p className="eyebrow"><span className="signal-dot"/> Expense intelligence</p>
         <h1>Every expense.<br/><em>Every source.</em></h1>
         <p className="intro">Turn a batch of receipts into a ledger you can trace. Review the original evidence, answer spending questions, and export figures that reconcile.</p>
         <div className="landing-actions">
-          <button className="button primary" onClick={() => onStart(false)} disabled={waiting}>Start workspace <ArrowRight size={17}/></button>
-          <button className="button secondary" onClick={() => onStart(true)} disabled={waiting}>Try the Chaos Pack</button>
+          <button className="button primary" onClick={() => onStart(false)} disabled={waiting || hydrating}>Start workspace <ArrowRight size={17}/></button>
+          <button className="button secondary" onClick={() => onStart(true)} disabled={waiting || hydrating}>Try the Chaos Pack</button>
         </div>
         {waiting && <Spinner label="Opening your workspace…"/>}
         {error && <Notice>{error}</Notice>}

@@ -1,0 +1,236 @@
+"""Fresh synthetic smoke for a real Receiptor API, with an optional hosted-mode requirement."""
+
+import argparse
+import csv
+import io
+import json
+import time
+from decimal import Decimal
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parents[1]
+FILES = ROOT / "fixtures" / "samples"
+
+
+def synthetic_jpg() -> bytes:
+    image = Image.new("RGB", (900, 700), "#fffefa")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=29)
+    invoice = "CHK-" + uuid4().hex[:9]
+    for index, line in enumerate(
+        [
+            "SYNTHETIC SAMPLE - SMOKE TEST",
+            "Harbor Street Bistro",
+            f"Invoice: {invoice}",
+            "Date: 2025-06-13",
+            "Currency: USD",
+            "Lunch x 2 @ 20.00 = 40.00",
+            "Subtotal: 40.00",
+            "Tax exclusive: 2.30",
+            "TOTAL USD 42.30",
+        ]
+    ):
+        draw.text((52, 46 + index * 62), line, font=font, fill="#0b1d15")
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=94)
+    return buffer.getvalue()
+
+
+def check(value, message):
+    if not value:
+        raise RuntimeError(message)
+
+
+def run(args):
+    with httpx.Client(base_url=args.api.rstrip("/"), timeout=60, follow_redirects=False) as client:
+        readiness = client.get("/ready").raise_for_status().json()
+        check(readiness["ocr"], "Tesseract is unavailable")
+        if args.require_live:
+            check(readiness["ai_configured"], "No live provider is configured")
+        if args.web:
+            response = httpx.get(args.web, timeout=60, follow_redirects=True).raise_for_status()
+            check("Receiptor AI" in response.text, "Frontend responded without Receiptor AI")
+            preflight = client.options(
+                "/api/workspaces",
+                headers={
+                    "Origin": args.web.rstrip("/"),
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "authorization,content-type",
+                },
+            )
+            check(
+                preflight.headers.get("access-control-allow-origin") == args.web.rstrip("/"),
+                "Frontend origin does not match API CORS",
+            )
+        workspace = client.post(
+            "/api/workspaces", json={"name": "Synthetic smoke", "reporting_currency": "INR"}
+        )
+        work = workspace.raise_for_status().json()
+        api = f"/api/workspaces/{work['id']}"
+        auth = {"Authorization": f"Bearer {work['token']}"}
+
+        def receipt(row):
+            return client.get(f"/api/receipts/{row['id']}", headers=auth).raise_for_status().json()
+
+        def summary():
+            return client.get(f"{api}/analytics", headers=auth).raise_for_status().json()
+
+        try:
+            files = [("files", ("new-bistro.jpg", synthetic_jpg(), "image/jpeg"))]
+            for name in (
+                "hotel_fr.pdf",
+                "scan_pdf.pdf",
+                "clean_gst.png",
+                "duplicate_exact.png",
+                "cropped_total.png",
+            ):
+                mime = "application/pdf" if name.endswith(".pdf") else "image/png"
+                files.append(("files", (name, (FILES / name).read_bytes(), mime)))
+            uploaded = client.post(f"{api}/documents", files=files, headers=auth).raise_for_status().json()
+            check(
+                len(uploaded["files"]) == len(files)
+                and all(item.get("receipt_id") for item in uploaded["files"]),
+                "A file was not queued successfully",
+            )
+            started = time.monotonic()
+            while time.monotonic() - started < args.wait:
+                snap = summary()
+                if all(row["job"]["state"] not in ("queued", "processing") for row in snap["rows"]):
+                    break
+                time.sleep(1.3)
+            rows = {row["filename"]: row for row in snap["rows"]}
+            jpg, clean, scan, hotel, cropped, copy = (
+                rows[name]
+                for name in (
+                    "new-bistro.jpg",
+                    "clean_gst.png",
+                    "scan_pdf.pdf",
+                    "hotel_fr.pdf",
+                    "cropped_total.png",
+                    "duplicate_exact.png",
+                )
+            )
+            check(
+                (jpg["total"], jpg["currency"], jpg["date"]) == ("42.30", "USD", "2025-06-13"),
+                "New JPG failed source extraction",
+            )
+            check(
+                jpg["fx"] and jpg["fx"]["base"] == "USD" and jpg["fx"]["observed_date"] <= jpg["date"],
+                "New JPG has no valid historical USD→INR rate",
+            )
+            check(
+                Decimal(hotel["total"] or 0) == 120 and hotel["currency"] == "EUR" and hotel["fx"],
+                "French PDF fields or historical FX are unavailable",
+            )
+            check(
+                scan["total"] is not None and Decimal(scan["total"]) == 700,
+                "Scanned PDF total is unavailable",
+            )
+            check(cropped["total"] is None and "MISSING_TOTAL" in cropped["flags"], "Crop did not abstain")
+            check(copy["inclusion"] == "excluded", "Exact duplicate was included")
+            preview = f"/api/receipts/{clean['id']}/preview/1"
+            check(
+                client.get(preview).status_code == 401
+                and client.get(preview, headers=auth).status_code == 200,
+                "Preview isolation failed",
+            )
+            source = receipt(clean)
+            check(
+                source["fields"]["total"]["evidence_ref"] in {line["id"] for line in source["evidence"]},
+                "Clean total lacks a source reference",
+            )
+            actual_calls = [
+                call for call in snap["usage"] if call["purpose"] == "extract" and call["status"] == "ok"
+            ]
+            if args.require_live:
+                for required in (jpg, scan):
+                    check(
+                        any(call["receipt_id"] == required["id"] for call in actual_calls),
+                        f"No successful provider extraction for {required['filename']}",
+                    )
+            user_patch = {"revision": clean["revision"], "changes": {"category": "office"}}
+            edit_url = f"/api/receipts/{clean['id']}"
+            client.patch(edit_url, json=user_patch, headers=auth).raise_for_status()
+            check(
+                client.patch(edit_url, json=user_patch, headers=auth).status_code == 409,
+                "Revision fence failed",
+            )
+            answer = client.post(
+                f"{api}/assistant/query", headers=auth, json={"question": "How much did I spend on office?"}
+            )
+            answer = answer.raise_for_status().json()
+            check(
+                answer["facts"]
+                and answer["facts"]["amount"] == "850.00"
+                and clean["id"] in {item["id"] for item in answer["citations"]},
+                "Office spending citation failed",
+            )
+            snap = summary()
+            export = client.get(f"{api}/export", headers=auth).raise_for_status()
+            proof = client.get("/api/proofs/verified", headers=auth).raise_for_status().json()
+            csv_rows = list(csv.DictReader(io.StringIO(export.text)))
+            for kind in ("verified", "provisional"):
+                total = sum((Decimal(row[f"{kind}_contribution"] or 0) for row in csv_rows), Decimal(0))
+                check(total == Decimal(snap["totals"][kind]), f"{kind} CSV reconciliation failed")
+            check(
+                export.headers["x-receipt-fingerprint"]
+                == proof["fingerprint"]
+                == snap["fingerprint"]
+                == answer["fingerprint"],
+                "Snapshot mismatch",
+            )
+            return {
+                "checks": {
+                    "J1_fresh_files": "pass",
+                    "J2_crop": "pass",
+                    "J3_duplicate": "pass",
+                    "J4_correction": "pass",
+                    "J5_assistant": "pass",
+                    "J6_csv": "pass",
+                },
+                "require_live": args.require_live,
+                "api": args.api,
+                "workspace_mode": readiness["mode"],
+                "file_count": len(rows),
+                "processing_and_checks_seconds": round(time.monotonic() - started, 2),
+                "providers": sorted(
+                    {
+                        f"{call['provider']}/{call.get('actual_model') or call['model']}"
+                        for call in actual_calls
+                    }
+                ),
+                "successful_extractions": len(actual_calls),
+                "historical_fx": [
+                    {
+                        "pair": f"{row['fx']['base']}/{row['fx']['quote']}",
+                        "requested": row["fx"]["requested_date"],
+                        "observed": row["fx"]["observed_date"],
+                        "rate": row["fx"]["rate"],
+                    }
+                    for row in (jpg, hotel)
+                ],
+            }
+        finally:
+            if args.cleanup:
+                client.delete(api, headers=auth).raise_for_status()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--api", default="http://localhost:8000")
+    parser.add_argument("--web")
+    parser.add_argument("--wait", type=int, default=240)
+    parser.add_argument("--synthetic-only", action="store_true", required=True)
+    parser.add_argument("--require-live", action="store_true")
+    parser.add_argument("--cleanup", action="store_true", help="Delete only the fresh synthetic workspace")
+    parser.add_argument("--output", type=Path)
+    opts = parser.parse_args()
+    data = json.dumps(run(opts), ensure_ascii=False, indent=2) + "\n"
+    if opts.output:
+        opts.output.parent.mkdir(exist_ok=True, parents=True)
+        opts.output.write_text(data)
+    print(data, end="")

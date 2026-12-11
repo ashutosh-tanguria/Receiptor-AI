@@ -57,6 +57,16 @@ class Service:
         self.fx_recent: dict[str, float] = {}
 
     def enqueue(self, session, owner: Workspace, files: list, request_key: str | None = None) -> list:
+        # Serialize storage admission across workspaces. The lock lives in PostgreSQL or SQLite.
+        session.execute(
+            self.db.insert(Counter)
+            .values(key="storage_admission", count=0, expires=4_102_444_800)
+            .on_conflict_do_nothing(index_elements=[Counter.key])
+        )
+        session.scalar(select(Counter).where(Counter.key == "storage_admission").with_for_update())
+        global_bytes, global_count = session.execute(
+            select(func.coalesce(func.sum(Document.size), 0), func.count(Document.id))
+        ).one()
         total_bytes, count = session.execute(
             select(func.coalesce(func.sum(Document.size), 0), func.count(Document.id)).where(
                 Document.workspace_id == owner.id
@@ -88,6 +98,11 @@ class Service:
                 else:
                     if count >= 100 or total_bytes + len(payload) > self.settings.max_workspace_bytes:
                         raise DocumentError("Workspace storage limit reached")
+                    if (
+                        global_count >= self.settings.max_global_documents
+                        or global_bytes + len(payload) > self.settings.max_global_source_bytes
+                    ):
+                        raise DocumentError("Service storage limit reached. Try again after cleanup.")
                     mime, pages = inspect_document(payload, self.settings.max_pdf_pages)
                     document = Document(
                         workspace_id=owner.id,
@@ -108,6 +123,8 @@ class Service:
                     session.flush()
                     count += 1
                     total_bytes += len(payload)
+                    global_count += 1
+                    global_bytes += len(payload)
                 results.append(
                     {
                         "name": name,

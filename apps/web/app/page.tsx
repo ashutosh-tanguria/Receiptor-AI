@@ -20,6 +20,7 @@ const sections = [
   {id: "reports", label: "Reports", icon: ArrowDownToLine, description: "Export the current expense snapshot."},
 ] as const;
 type Section = typeof sections[number]["id"];
+type Theme = "light" | "dark";
 const noopSubscribe = () => () => {};
 const clientReady = () => true;
 const serverReady = () => false;
@@ -37,8 +38,9 @@ function saveWorkspace(workspace: Workspace | null) {
 }
 const readableError = (error: unknown) => error instanceof Error ? error.message : "The operation could not be completed.";
 
-function SettingsForm({workspace, busy, save, remove}: {
+function SettingsForm({workspace, busy, save, remove, theme, setTheme}: {
   workspace: Workspace; busy: boolean; save: (value: Workspace) => void; remove: () => void;
+  theme: Theme; setTheme: (theme: Theme) => void;
 }) {
   const [draft, setDraft] = useState(workspace);
   function submit(e: FormEvent) { e.preventDefault(); save(draft); }
@@ -51,6 +53,9 @@ function SettingsForm({workspace, busy, save, remove}: {
       <label>Period start<input type="date" value={draft.period_start ?? ""} onChange={e => setDraft({...draft, period_start: e.target.value || null})}/></label>
       <label>Period end<input type="date" value={draft.period_end ?? ""} onChange={e => setDraft({...draft, period_end: e.target.value || null})}/></label>
     </div>
+    <label>Appearance<select value={theme} onChange={event => setTheme(event.target.value as Theme)}>
+      <option value="light">Light</option><option value="dark">Dark</option>
+    </select></label>
     <button className="button primary" disabled={busy}>Save preferences</button>
     <div className="setting-danger"><p>Guest access stays in this browser tab. Workspaces are scheduled for deletion after 10 days.</p>
       <button className="button secondary danger-text" type="button" disabled={busy} onClick={remove}><Trash2 size={16}/> Delete workspace</button></div>
@@ -83,6 +88,14 @@ function Conversation({send, history, busy, open}: {
 
 function App() {
   const [work, setWork] = useState<Workspace | null>(readWorkspace);
+  const [theme, setTheme] = useState<Theme>(() => {
+    try { return localStorage.getItem("receiptor-theme") === "dark" ? "dark" : "light"; }
+    catch { return "light"; }
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem("receiptor-theme", theme); } catch {}
+  }, [theme]);
   const [section, setSection] = useState<Section>("overview");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [backend, setBackend] = useState<Ready | null>(null);
@@ -159,7 +172,7 @@ function App() {
   async function loadReceipt(id: string, navigate = true) {
     if (!work || !id) return;
     activeReceipt.current = id; setProof(null);
-    if (navigate) { setSection("studio"); setMenu(false); }
+    if (navigate) { setSection("studio"); setMenu(false); setSuccess(""); }
     if (receipt?.id !== id) setReceipt(null);
     setReceiptLoading(true); setReceiptError("");
     try {
@@ -312,9 +325,10 @@ function App() {
         <div className="app-foot"><span><ShieldCheck size={14}/> Private guest workspace</span><span>Reference FX for expense reporting</span></div>
       </div>
     </main>
-    {proof && <ProofDrawer kind={proof.kind} data={proof.data} error={proof.error} close={() => setProof(null)} open={open}/>}
+    {proof && <ProofDrawer kind={proof.kind} data={proof.data} error={proof.error} close={() => setProof(null)} open={open}
+      fingerprint={snapshot?.fingerprint} refresh={() => void showProof(proof.kind)}/>}
     {modal === "settings" && <Dialog title="Workspace settings" onClose={() => setModal(null)}>
-      {notice && <Notice>{notice}</Notice>}<SettingsForm workspace={work} busy={busy} save={savePreferences} remove={() => setModal("delete")}/>
+      {notice && <Notice>{notice}</Notice>}<SettingsForm workspace={work} busy={busy} save={savePreferences} remove={() => setModal("delete")} theme={theme} setTheme={setTheme}/>
     </Dialog>}
     {modal === "delete" && <Dialog title="Delete workspace?" onClose={() => setModal(null)}>
       <div className="stack"><p>Access will be revoked immediately and the service will remove the receipts and reports from this workspace.</p>
@@ -331,5 +345,5 @@ function App() {
 
 export default function Home() {
   const ready = useSyncExternalStore(noopSubscribe, clientReady, serverReady);
-  return ready ? <App/> : <Landing onStart={() => {}} waiting={false} error=""/>;
+  return ready ? <App/> : <Landing onStart={() => {}} waiting={false} error="" hydrating/>;
 }

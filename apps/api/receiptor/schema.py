@@ -42,6 +42,11 @@ class LineItem(StrictModel):
     page: int = Field(1, ge=1, le=5)
 
 
+class TaxComponent(StrictModel):
+    label: str = Field(max_length=32)
+    amount: Claim
+
+
 class Extraction(StrictModel):
     merchant: Claim | None = None
     date: Claim | None = None
@@ -62,6 +67,7 @@ class Extraction(StrictModel):
     discount_application: Literal["already_applied", "subtract", "unknown"] = "unknown"
     line_basis: Literal["net", "gross", "unknown"] = "unknown"
     breakdown_complete: bool = False
+    tax_components: list[TaxComponent] = Field(default_factory=list, max_length=10)
     line_items: list[LineItem] = Field(default_factory=list, max_length=60)
 
 

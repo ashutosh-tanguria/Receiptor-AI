@@ -260,6 +260,19 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
     return fields
 
 
+def tax_components(lines: list[dict]) -> list[dict]:
+    claims = defaultdict(dict)
+    for line in lines:
+        match = re.match(r"^(cgst|sgst|igst|utgst)\b(.*)", simplify(line["text"]))
+        if not match or not good_line(line):
+            continue
+        residual = re.sub(r"\(?\s*\d+(?:[.,]\d+)?\s*%\s*\)?", " ", match[2])
+        amounts = AMOUNT.findall(residual)
+        if len(amounts) == 1 and (value := parse_amount(amounts[0])) is not None:
+            claims[match[1]][Decimal(value)] = {"label": match[1], "amount": value, "line": line}
+    return [next(iter(amounts.values())) for amounts in claims.values() if len(amounts) == 1]
+
+
 def local_extract(lines: list[dict]) -> Extraction:
     candidates = critical_candidates(lines)
     claims = {}
@@ -309,6 +322,7 @@ def local_extract(lines: list[dict]) -> Extraction:
     )
     kind = "payment" if payment else "refund" if refund else "receipt" if claims else "unknown"
     tax_lines = " ".join(simplify(line["text"]) for _, line in candidates.get("tax", []))
+    components = tax_components(lines)
     inclusive = ("inclusive" in tax_lines or "税込" in text) and "exclusive" not in tax_lines
     exclusive = ("sous-total ht" in text and "total ttc" in text) or "tax exclusive" in tax_lines
     tax_inclusion = "inclusive" if inclusive else "exclusive" if exclusive else "unknown"
@@ -341,7 +355,19 @@ def local_extract(lines: list[dict]) -> Extraction:
             "tax_inclusion": tax_inclusion,
             "line_items": items[:60],
             "line_basis": "gross" if inclusive else "unknown",
-            "breakdown_complete": "subtotal" in claims and "tax" in claims,
+            "breakdown_complete": "subtotal" in claims and ("tax" in claims or bool(components)),
+            "tax_components": [
+                {
+                    "label": item["label"],
+                    "amount": Claim(
+                        value=item["amount"],
+                        quote=item["line"]["text"][:300],
+                        raw_text=item["amount"],
+                        page=item["line"]["page"],
+                    ),
+                }
+                for item in components
+            ],
         }
     )
 

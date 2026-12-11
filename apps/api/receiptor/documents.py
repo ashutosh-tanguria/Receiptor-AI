@@ -68,9 +68,13 @@ def inspect_document(data: bytes, max_pages: int) -> tuple[str, int]:
 def preview(image: Image.Image, index: int, text: str = "") -> Page:
     image = ImageOps.exif_transpose(image).convert("RGB")
     image.thumbnail((PREVIEW_EDGE, PREVIEW_EDGE), Image.Resampling.LANCZOS)
-    output = io.BytesIO()
-    image.save(output, "JPEG", quality=90)
-    return Page(index, output.getvalue(), image.width, image.height, text[:24000])
+    while True:
+        output = io.BytesIO()
+        image.save(output, "JPEG", quality=86, optimize=True)
+        payload = output.getvalue()
+        if len(payload) <= 150_000:
+            return Page(index, payload, image.width, image.height, text[:24000])
+        image.thumbnail((int(image.width * 0.8), int(image.height * 0.8)), Image.Resampling.LANCZOS)
 
 
 def prepare(data: bytes, mime: str) -> list[Page]:

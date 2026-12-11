@@ -1,4 +1,6 @@
 import re
+from calendar import monthrange
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from .finance import rounded
@@ -31,6 +33,14 @@ def local_plan(question: str) -> QueryPlan:
     category = next((name for name, rx in ALIASES.items() if re.search(rf"\b(?:{rx})\b", text)), None)
     scope = "|".join(ALIASES.values())
     grammar = rf"(?:(?:how much (?:did i |do i )?spend(?: on)?|show(?: me)? (?:my )?(?:total )?spending(?: on| for)?|total(?: spend(?:ing)?)?)(?: (?:{scope}|overall))?|(?:{scope}) spending)"
+    relative = re.fullmatch(grammar + r" (this month|last month)", text)
+    if relative:
+        today = datetime.now(UTC).date()
+        first = today.replace(day=1)
+        if relative[1] == "last month":
+            first = (first - timedelta(days=1)).replace(day=1)
+        last = first.replace(day=monthrange(first.year, first.month)[1])
+        return QueryPlan(action="summary", category=category, start=first.isoformat(), end=last.isoformat())
     date_tail = r"(?: (?:from|between) (\d{4}-\d{2}-\d{2}) (?:to|and) (\d{4}-\d{2}-\d{2}))?"
     match = re.fullmatch(grammar + date_tail, text)
     if match and all(day is None or iso_date(day) for day in match.groups()):
@@ -43,6 +53,42 @@ def local_plan(question: str) -> QueryPlan:
     if re.fullmatch(r"(?:show|explain)(?: me)? (?:the )?(?:historical )?(?:fx|exchange rates?)", text):
         return QueryPlan(action="fx")
     return QueryPlan(action="unsupported")
+
+
+def ground_plan(question: str, plan: QueryPlan) -> QueryPlan:
+    """Require the attributed category, merchant and date scope to appear in the question."""
+    local = local_plan(question)
+    if local.action != "unsupported":
+        return local
+    text = question.casefold()
+    unsupported = QueryPlan(action="unsupported")
+    if re.search(
+        r"\b(?:except|excluding|without|before|after|yesterday|today|last|next|month|weekly|yearly|"
+        r"delete|update|change|ignore|policy|compare by|group by)\b",
+        text,
+    ):
+        return unsupported
+    categories = {category for category, aliases in ALIASES.items() if re.search(rf"\b(?:{aliases})\b", text)}
+    if categories != ({plan.category} if plan.category else set()):
+        return unsupported
+    if plan.merchant and plan.merchant.casefold() not in text:
+        return unsupported
+    ordered = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", text)
+    if plan.action == "compare" and ordered != [plan.start, plan.end, plan.compare_start, plan.compare_end]:
+        return unsupported
+    dates = set(ordered)
+    if dates != {value for value in (plan.start, plan.end, plan.compare_start, plan.compare_end) if value}:
+        return unsupported
+    if (
+        re.search(
+            r"\b(?:january|february|march|april|may|june|july|august|september|october|november|"
+            r"december)\b",
+            text,
+        )
+        and not dates
+    ):
+        return unsupported
+    return plan
 
 
 def subset(plan: QueryPlan, source: list[dict], start: str | None, end: str | None) -> list[dict]:
@@ -77,13 +123,16 @@ def answer(plan: QueryPlan, snapshot: dict, interpretation: str) -> dict:
         }
     start = max(filter(None, (plan.start, snapshot["period_start"])), default=None)
     end = min(filter(None, (plan.end, snapshot["period_end"])), default=None)
-    rows = subset(plan, snapshot["rows"], start, end) if not (start and end and start > end) else []
+    if start and end and start > end:
+        return {**base, "answer": "The requested dates fall outside the workspace reporting period."}
+    rows = subset(plan, snapshot["rows"], start, end)
     if plan.action == "flagged":
         rows = [
             row
             for row in rows
             if row["flags"]
-            or row["inclusion"] in {"excluded", "possible_duplicate", "fx_pending", "unknown", "provisional"}
+            or row["inclusion"]
+            in {"excluded", "possible_duplicate", "fx_pending", "unknown", "provisional", "payment_held"}
         ]
     if plan.action == "fx":
         rows = [row for row in rows if row["fx"]]

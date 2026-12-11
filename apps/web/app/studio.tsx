@@ -37,7 +37,7 @@ function DocumentPane({receipt, token, selected, page, setPage}: {
   const shown = source?.key === key ? source : null;
   const dimension = shown?.width && shown?.height ? [shown.width, shown.height] : null;
   const box = hit?.box;
-  return <section className="panel original">
+  return <section id="receipt-original" className="panel original">
     <div className="panel-head"><div className="file-heading"><FileScan size={19}/><div><h2>Original source</h2><p>{receipt.filename}</p></div></div></div>
     <div className="preview-tools">
       <div><button className="icon-button" aria-label="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft size={16}/></button>
@@ -70,7 +70,7 @@ function FieldRow({name, field, draft, checked, selected, onEdit, onConfirm, onE
 }) {
   const id = `field-${name}`;
   const val = draft ?? field?.value ?? "";
-  return <div className={`field-row ${selected ? "field-selected" : ""}`}>
+  return <div className={`field-row field-${name} ${selected ? "field-selected" : ""}`}>
     <div className="field-top"><label htmlFor={id}>{fieldLabels[name] || name}</label>
       <span className={`confidence confidence-${field?.confidence || "unknown"}`}>{field?.status === "confirmed" ? "User confirmed" :
         field?.status === "inferred" ? "Inferred" : field?.status === "supported" ? "High confidence" :
@@ -127,12 +127,17 @@ function FieldsPane({receipt, save, busy, choose, selected}: {
 
 export function Studio({receipt, rows, loading, error, token, open, save, retry, decide, busy}: Props) {
   const [selection, setSelection] = useState<{id:string; field:string; page:number} | null>(null);
-  const page = selection?.id === receipt?.id ? selection?.page ?? 1 : 1;
+  const defaultPage = receipt?.fields.total?.evidence_ref ? receipt.fields.total.page ?? 1 : 1;
+  const page = selection?.id === receipt?.id ? selection?.page ?? defaultPage : defaultPage;
   const initial = receipt?.fields.total?.evidence_ref ? "total" : "";
   const selected = selection?.id === receipt?.id ? selection?.field ?? initial : initial;
   const activeRows = useMemo(() => [...rows].reverse(), [rows]);
   function choose(field: string) {
-    if (receipt) setSelection({id: receipt.id, field, page: receipt.fields[field]?.page ?? page});
+    if (!receipt) return;
+    setSelection({id: receipt.id, field, page: receipt.fields[field]?.page ?? page});
+    if (window.matchMedia("(max-width: 640px)").matches) {
+      document.getElementById("receipt-original")?.scrollIntoView({block:"start"});
+    }
   }
   return <div className="stack">
     {activeRows.length ? <div className="studio-select">
@@ -178,7 +183,7 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
           <p>{candidate.reason === "exact" ? "Identical source file" : candidate.reason === "invoice" ? "Matching merchant and invoice reference" : "Similar merchant, date, currency and amount"}
             {candidate.decision ? ` · ${candidate.decision.replaceAll("_", " ")}` : ""}</p>
           <div className="inline-actions"><button className="button secondary small" disabled={busy} onClick={() => decide(receipt, candidate.receipt_id, "confirm")}>Exclude this copy</button>
-            <button className="button secondary small" disabled={busy} onClick={() => decide(receipt, candidate.receipt_id, "keep_both")}>Keep both</button>
+            {candidate.reason !== "exact" && <button className="button secondary small" disabled={busy} onClick={() => decide(receipt, candidate.receipt_id, "keep_both")}>Keep both</button>}
             {candidate.decision && <button className="text-button" disabled={busy} onClick={() => decide(receipt, candidate.receipt_id, "restore")}>Undo decision</button>}</div>
         </div>)}</div>
       </section>}

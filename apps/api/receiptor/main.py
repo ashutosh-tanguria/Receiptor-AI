@@ -13,7 +13,7 @@ from sqlalchemy import select, text
 from starlette.datastructures import UploadFile
 from starlette.requests import ClientDisconnect
 
-from .assistant import PLANNER, answer, local_plan
+from .assistant import PLANNER, answer, ground_plan, local_plan
 from .config import Settings
 from .db import (
     JOB_ATTEMPTS,
@@ -240,7 +240,9 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 files = configured_demo_files()
                 if not files:
                     error(503, "demo_unavailable", "Synthetic samples are unavailable on this server")
-                service.enqueue(session, workspace, files)
+                results = service.enqueue(session, workspace, files)
+                if any("error" in result for result in results):
+                    error(503, "demo_capacity", "The service cannot queue the full synthetic pack right now")
         service.wake.set()
         return {**result, "token": token}
 
@@ -339,6 +341,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             usages = [
                 {
                     "provider": row.provider,
+                    "receipt_id": row.receipt_id,
                     "model": row.model,
                     "status": row.status,
                     "purpose": row.purpose,
@@ -434,7 +437,13 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 metadata["total_kind"] = "total"
             math = finance(fields, metadata)
             receipt.fields = fields
-            receipt.result = {**receipt.result, **math, "metadata": metadata, "review": bool(math["flags"])}
+            receipt.result = {
+                **receipt.result,
+                **math,
+                "metadata": metadata,
+                "review": bool(math["flags"]),
+                "human_reviewed": not math["flags"],
+            }
             receipt.revision += 1
             session.add(
                 Audit(
@@ -483,6 +492,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             )
             if candidate is None:
                 error(404, "candidate_not_found", "Duplicate candidate is no longer available")
+            if candidate["reason"] == "exact" and body.action == "keep_both":
+                error(422, "exact_duplicate", "Identical files are preserved and counted once")
             decisions = dict(receipt.decisions)
             if body.action == "restore":
                 decisions.pop(body.candidate_id, None)
@@ -517,6 +528,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 "fx_pending",
                 "excluded",
                 "possible_duplicate",
+                "payment_held",
                 "processing",
             ):
                 error(404, "proof_not_found", "This proof is unavailable")
@@ -548,7 +560,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 "assistant",
             )
         interpretation = "provider" if plan is not None else "local"
-        plan = plan or local_plan(body.question)
+        plan = ground_plan(body.question, plan) if plan is not None else local_plan(body.question)
         with db.session() as session:
             workspace = owner(session, authorization, workspace_id)
             return answer(plan, make_snapshot(session, workspace), interpretation)

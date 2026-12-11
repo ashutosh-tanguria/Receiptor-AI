@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     max_upload_size_mb: int = Field(10, ge=1, le=10)
     max_files_per_batch: int = Field(10, ge=1, le=10)
     max_pdf_pages: int = Field(5, ge=1, le=5)
+    max_global_source_bytes: int = Field(120_000_000, ge=30_000_000, le=150_000_000)
+    max_global_documents: int = Field(300, ge=20, le=400)
     max_workspace_bytes: int = Field(30_000_000, ge=10_000_000)
     fx_max_stale_days: int = Field(7, ge=0, le=7)
     max_verification_attempts: int = Field(1, ge=0, le=1)

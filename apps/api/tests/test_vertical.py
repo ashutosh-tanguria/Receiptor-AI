@@ -1,5 +1,6 @@
 import csv
 import io
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -128,7 +129,7 @@ def test_batch_to_csv_retry_restart_and_workspace_isolation(harness):
     export = client.get(f"/api/workspaces/{workspace}/export", headers=access)
     rows = list(csv.DictReader(io.StringIO(export.text)))
     assert rows[0]["category"] == "office"
-    assert sum(float(row["verified_contribution"] or 0) for row in rows) == 850
+    assert sum(Decimal(row["verified_contribution"] or 0) for row in rows) == 850
     assert export.headers["x-receipt-fingerprint"] == proof["fingerprint"] == summary["fingerprint"]
     assert [r["id"] for r in proof["included"]] == [first["receipt_id"]]
     query = client.post(

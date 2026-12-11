@@ -1,6 +1,6 @@
 from decimal import ROUND_HALF_UP, Decimal
 
-from .evidence import good_line, same, simplify
+from .evidence import ITEM, critical_candidates, good_line, parse_amount, same, simplify, tax_components
 from .schema import CORE, MONEY, Extraction, exponent, number
 
 
@@ -38,6 +38,8 @@ def finance(fields: dict, metadata: dict) -> dict:
         flags.append("INVALID_MINOR_UNIT")
     if total is not None and total < 0 and not metadata.get("refund_evidence"):
         flags.append("REFUND_NEEDS_EVIDENCE")
+    if total is not None and total >= 0 and metadata["document_kind"] == "refund":
+        flags.append("REFUND_DIRECTION_REVIEW")
     if total is None or minor is None:
         return result
 
@@ -55,6 +57,14 @@ def finance(fields: dict, metadata: dict) -> dict:
             subtotal = sum(line_amounts, Decimal(0))
     if subtotal is None:
         return result
+    components = metadata.get("tax_components", [])
+    labels = {item["label"] for item in components}
+    if labels in ({"cgst", "sgst"}, {"cgst", "utgst"}, {"igst"}):
+        component_total = sum((number(item["amount"]) for item in components), Decimal(0))
+        if tax is None:
+            tax = component_total
+        elif abs(tax - component_total) > minor:
+            flags.append("TAX_COMPONENT_MISMATCH")
     if (tax is None and metadata["tax_inclusion"] != "inclusive") or (
         tax not in (None, 0) and metadata["tax_inclusion"] == "unknown"
     ):
@@ -112,7 +122,18 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
         kind = "payment"
     elif refund and kind in ("receipt", "refund"):
         kind = "refund"
-    tax_line = simplify(fields["tax"].get("quote") or "")
+    invoices = critical_candidates(good).get("invoice_number", [])
+    if (
+        len({line["page"] for _, line in invoices}) > 1
+        and len({simplify(value) for value, _ in invoices}) > 1
+    ):
+        kind = "multiple"
+    components = tax_components(good)
+    tax_line = (
+        simplify(fields["tax"].get("quote") or "")
+        + " "
+        + " ".join(simplify(item["line"]["text"]) for item in components)
+    )
     if "sous-total ht" in text and "total ttc" in text or "exclusive" in tax_line:
         inclusion = "exclusive"
     elif "inclusive" in tax_line or "税込" in text:
@@ -135,8 +156,6 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
         if amount is None:
             continue
         # Quantity and price are used only if explicitly in the OCR/PDF line as an equation.
-        from .evidence import ITEM, parse_amount
-
         for line in good:
             parsed = ITEM.fullmatch(line["text"].strip())
             if not parsed or line["page"] != item.page or simplify(item.quote) != simplify(line["text"]):
@@ -167,4 +186,8 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
         "line_basis": "gross" if inclusion == "inclusive" and items else "unknown",
         "breakdown_complete": extracted.breakdown_complete and not uncertain_components,
         "line_items": items,
+        "tax_components": [
+            {"label": item["label"], "amount": item["amount"], "evidence_ref": item["line"]["id"]}
+            for item in components
+        ],
     }

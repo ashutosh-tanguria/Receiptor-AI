@@ -266,7 +266,7 @@ class ProviderPool:
         routes = self.routes(images=bool(pages))
         error = "provider_not_configured"
         calls = 0
-        limit = 1 if purpose == "verify" else 4
+        limit = {"verify": 1, "assistant": 2}.get(purpose, 4)
         ocr_text = "\n".join(f"Page {line['page']}: {line['text']}" for line in lines)[:12500]
         for route in routes:
             if not self.eligible(route) or not route.vision and pages and not ocr_text:

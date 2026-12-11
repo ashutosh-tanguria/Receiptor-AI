@@ -3,6 +3,20 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "tests",
   workers: 1,
+  webServer: process.env.RECEIPTOR_TEST_URL ? undefined : [
+    {
+      command: "../../scripts/dev-ocr.sh uv --directory ../api run --frozen uvicorn receiptor.main:app --host 127.0.0.1 --port 8000 --no-access-log",
+      url: "http://localhost:8000/ready",
+      reuseExistingServer: true,
+      timeout: 60_000,
+    },
+    {
+      command: "npm run start -- --hostname 127.0.0.1",
+      url: "http://localhost:3000",
+      reuseExistingServer: true,
+      timeout: 60_000,
+    },
+  ],
   timeout: 115_000,
   expect: { timeout: 30_000 },
   use: {

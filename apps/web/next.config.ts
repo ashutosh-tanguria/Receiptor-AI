@@ -6,6 +6,7 @@ const scripts = process.env.NODE_ENV === "development" ? "'self' 'unsafe-inline'
 
 const config: NextConfig = {
   poweredByHeader: false,
+  devIndicators: false,
   turbopack: { root: resolve(process.cwd()) },
   agentRules: false,
   experimental: { agentUpgrade: false },
