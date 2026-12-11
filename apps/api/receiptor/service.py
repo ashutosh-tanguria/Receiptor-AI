@@ -1,0 +1,330 @@
+import hashlib
+import logging
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+from sqlalchemy import delete, func, select
+
+from .config import ROOT, Settings
+from .db import (
+    JOB_ATTEMPTS,
+    Audit,
+    Counter,
+    Database,
+    Document,
+    FXRow,
+    Job,
+    Preview,
+    Receipt,
+    SourceBlob,
+    Workspace,
+    timestamp,
+)
+from .documents import DocumentError, clean_filename, inspect_document, prepare
+from .fx import fx_key, resolve_fx
+from .ledger import needed_rate
+from .pipeline import build_graph
+from .providers import ProviderPool
+
+LOG = logging.getLogger("receiptor")
+DEMO_FILES = (
+    "clean_gst.png",
+    "hotel_fr.pdf",
+    "usd_subscription.png",
+    "mismatch.png",
+    "cropped_total.png",
+    "duplicate_exact.png",
+    "ambiguous.png",
+    "refund.png",
+    "scan_pdf.pdf",
+    "receipt_jp.png",
+)
+DEMO_ROOT = ROOT / "fixtures" / "samples"
+
+
+class LostClaim(Exception):
+    pass
+
+
+class Service:
+    def __init__(self, settings: Settings, db: Database, providers: ProviderPool, storage):
+        self.settings, self.db, self.providers, self.storage = settings, db, providers, storage
+        self.stop = threading.Event()
+        self.wake = threading.Event()
+        self.fx_recent: dict[str, float] = {}
+
+    def enqueue(self, session, owner: Workspace, files: list, request_key: str | None = None) -> list:
+        total_bytes, count = session.execute(
+            select(func.coalesce(func.sum(Document.size), 0), func.count(Document.id)).where(
+                Document.workspace_id == owner.id
+            )
+        ).one()
+        existing = {}
+        if request_key:
+            existing = {
+                document.request_key: (document, receipt, job)
+                for document, receipt, job in session.execute(
+                    select(Document, Receipt, Job)
+                    .join(Receipt, Receipt.document_id == Document.id)
+                    .join(Job, Job.receipt_id == Receipt.id)
+                    .where(Document.workspace_id == owner.id, Document.request_key.is_not(None))
+                )
+            }
+        results = []
+        for index, (filename, payload) in enumerate(files):
+            name = clean_filename(filename)
+            try:
+                if isinstance(payload, str):
+                    raise DocumentError(payload)
+                slot = hashlib.sha256(f"{request_key}:{index}".encode()).hexdigest() if request_key else None
+                sha256 = hashlib.sha256(payload).hexdigest()
+                if slot in existing:
+                    document, receipt, job = existing[slot]
+                    if sha256 != document.sha256 or name != document.name:
+                        raise DocumentError("This upload key was already used for a different file")
+                else:
+                    if count >= 100 or total_bytes + len(payload) > self.settings.max_workspace_bytes:
+                        raise DocumentError("Workspace storage limit reached")
+                    mime, pages = inspect_document(payload, self.settings.max_pdf_pages)
+                    document = Document(
+                        workspace_id=owner.id,
+                        name=name,
+                        mime=mime,
+                        sha256=sha256,
+                        pages=pages,
+                        size=len(payload),
+                        request_key=slot,
+                    )
+                    session.add(document)
+                    session.flush()
+                    receipt = Receipt(workspace_id=owner.id, document_id=document.id)
+                    session.add_all([receipt, SourceBlob(document_id=document.id, data=payload)])
+                    session.flush()
+                    job = Job(workspace_id=owner.id, receipt_id=receipt.id)
+                    session.add(job)
+                    session.flush()
+                    count += 1
+                    total_bytes += len(payload)
+                results.append(
+                    {
+                        "name": name,
+                        "document_id": document.id,
+                        "receipt_id": receipt.id,
+                        "job_id": job.id,
+                        "state": job.state,
+                    }
+                )
+            except DocumentError as exc:
+                results.append({"name": name, "error": str(exc)})
+        return results
+
+    def _source(self, job_id: str, token: str):
+        with self.db.session(write=True) as session:
+            owner_id = session.scalar(select(Job.workspace_id).where(Job.id == job_id))
+            workspace = session.scalar(select(Workspace).where(Workspace.id == owner_id).with_for_update())
+            if workspace is None or workspace.deleting:
+                raise LostClaim()
+            job = self.db.active_job(session, job_id, token)
+            if not job:
+                raise LostClaim()
+            receipt = session.get(Receipt, job.receipt_id)
+            document = session.get(Document, receipt.document_id)
+            file = session.get(SourceBlob, document.id)
+            path = f"{workspace.id}/{document.id}"
+            if file is not None:
+                raw = file.data
+                if self.storage.enabled:
+                    self.storage.put(path, raw, document.mime)
+                    document.remote = True
+                    session.delete(file)
+            return workspace, receipt, document, raw if file is not None else self.storage.get(path)
+
+    def _progress(self, job_id: str, token: str, step: str):
+        with self.db.session(write=True) as session:
+            job = self.db.active_job(session, job_id, token)
+            if job is None:
+                raise LostClaim()
+            job.progress = step
+
+    def process(self, job_id: str, token: str):
+        try:
+            workspace, receipt, document, raw = self._source(job_id, token)
+
+            def fx(fields):
+                amounts = [fields[key]["value"] for key in ("total", "currency", "date")]
+                if all(item is not None for item in amounts):
+                    resolve_fx(
+                        self.db, amounts[1], workspace.currency, amounts[2], self.settings.fx_max_stale_days
+                    )
+
+            graph = build_graph(
+                self.settings, self.providers, lambda step: self._progress(job_id, token, step), fx
+            )
+            result = graph.invoke(
+                {
+                    "raw": raw,
+                    "mime": document.mime,
+                    "workspace": workspace.id,
+                    "receipt": receipt.id,
+                    "demo": workspace.demo,
+                }
+            )
+            if result["lines"]:
+                state = "retryable" if result.get("provider_error") else "done"
+                error = result.get("provider_error")
+            elif result["source"] == "model":
+                state, error = "done", None
+            else:
+                state, error = "retryable", result.get("provider_error") or "no_readable_ocr"
+            with self.db.session(write=True) as session:
+                active = session.scalar(
+                    select(Workspace).where(Workspace.id == workspace.id).with_for_update()
+                )
+                job = self.db.active_job(session, job_id, token)
+                if active is None or active.deleting or job is None:
+                    return
+                current = session.get(Receipt, receipt.id)
+                if current is None or current.revision != receipt.revision:
+                    raise LostClaim()
+                next_revision = current.revision + 1
+                current.revision = next_revision
+                current.fields = {
+                    name: dict(field, revision=next_revision) for name, field in result["fields"].items()
+                }
+                current.evidence = result["lines"]
+                current.result = {
+                    **result["result"],
+                    "metadata": result["metadata"],
+                    "source": result["source"],
+                    "extraction": result["extracted"].model_dump(mode="json"),
+                }
+                session.execute(delete(Preview).where(Preview.document_id == document.id))
+                for page in result["pages"]:
+                    session.add(
+                        Preview(
+                            document_id=document.id,
+                            page=page.index,
+                            width=page.width,
+                            height=page.height,
+                            data=page.image,
+                        )
+                    )
+                session.add(
+                    Audit(
+                        workspace_id=workspace.id,
+                        receipt_id=receipt.id,
+                        kind="processed",
+                        revision=next_revision,
+                        data={"source": result["source"], "state": state},
+                    )
+                )
+                job.state = "failed" if state == "retryable" and job.attempt >= JOB_ATTEMPTS else state
+                job.error, job.claim_token, job.progress = error, None, "saved"
+        except LostClaim:
+            return
+        except Exception as exc:  # noqa: BLE001 - keep the durable worker alive
+            LOG.warning("Job processing paused (%s)", type(exc).__name__)
+            with self.db.session(write=True) as session:
+                job = self.db.active_job(session, job_id, token)
+                if job:
+                    job.state = "retryable" if job.attempt < JOB_ATTEMPTS else "failed"
+                    job.error = (
+                        "private_storage_unavailable"
+                        if isinstance(exc, httpx.HTTPError)
+                        else ("document_processing_error")
+                    )
+                    job.claim_token = None
+
+    def cleanup(self):
+        now = datetime.now(UTC)
+        cutoff = (now - timedelta(days=10)).isoformat()
+        with self.db.session(write=True) as session:
+            session.execute(delete(Counter).where(Counter.expires < int(now.timestamp())))
+            workspace = session.scalar(
+                select(Workspace)
+                .where(Workspace.deleting | (Workspace.created < cutoff))
+                .order_by(Workspace.created, Workspace.id)
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            if not workspace:
+                return
+            workspace.deleting = True
+            owner = workspace.id
+        self.erase(owner)
+
+    def erase(self, workspace_id: str):
+        with self.db.session(write=True) as session:
+            workspace = session.scalar(
+                select(Workspace).where(Workspace.id == workspace_id).with_for_update()
+            )
+            if not workspace or not workspace.deleting:
+                return
+            ids = session.scalars(select(Document.id).where(Document.workspace_id == workspace_id))
+            self.storage.remove([f"{workspace_id}/{document_id}" for document_id in ids])
+            session.delete(workspace)
+
+    def catch_up_fx(self) -> bool:
+        now = time.monotonic()
+        self.fx_recent = {key: until for key, until in self.fx_recent.items() if until > now}
+        with self.db.session() as session:
+            rows = session.execute(
+                select(Receipt, Workspace)
+                .join(Workspace, Workspace.id == Receipt.workspace_id)
+                .join(Job, Job.receipt_id == Receipt.id)
+                .where(~Workspace.deleting, Job.state.in_(("done", "retryable", "failed")))
+                .order_by(Receipt.created.desc())
+                .limit(600)
+            ).all()
+            pairs = {
+                fx_key(*pair): pair
+                for receipt, workspace in rows
+                if (pair := needed_rate(receipt, workspace)) and pair[0] != pair[1]
+            }
+            if not pairs:
+                return False
+            known = set(session.scalars(select(FXRow.cache_key).where(FXRow.cache_key.in_(list(pairs)))))
+            missing = next(
+                (
+                    pair
+                    for key, pair in pairs.items()
+                    if key not in known and key not in self.fx_recent and pair[2] <= timestamp()[:10]
+                ),
+                None,
+            )
+        if missing:
+            self.fx_recent[fx_key(*missing)] = now + 300
+            resolve_fx(self.db, *missing, self.settings.fx_max_stale_days)
+        return missing is not None
+
+    def run(self):
+        next_cleanup = next_fx = 0.0
+        while not self.stop.is_set():
+            try:
+                if time.monotonic() >= next_cleanup:
+                    next_cleanup = time.monotonic() + 30
+                    self.cleanup()
+                job = self.db.claim()
+                if job:
+                    self.process(*job)
+                    continue
+                if time.monotonic() >= next_fx:
+                    next_fx = time.monotonic() + 4
+                    if self.catch_up_fx():
+                        continue
+            except Exception as exc:  # noqa: BLE001 - keep the durable worker alive
+                LOG.warning("Background poll paused (%s)", type(exc).__name__)
+            self.wake.wait(1.5)
+            self.wake.clear()
+
+
+def configured_demo_files() -> list[tuple[str, bytes]]:
+    root = Path(DEMO_ROOT)
+    return [(name, (root / name).read_bytes()) for name in DEMO_FILES if (root / name).is_file()]
+
+
+def make_preview(blob: SourceBlob, document: Document, page: int):
+    return next((item for item in prepare(blob.data, document.mime) if item.index == page), None)

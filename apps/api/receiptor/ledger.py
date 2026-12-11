@@ -1,0 +1,310 @@
+import csv
+import hashlib
+import io
+import json
+import re
+from decimal import Decimal
+
+from sqlalchemy import select
+
+from .db import Document, FXRow, Job, Receipt, Workspace
+from .finance import rounded
+from .fx import convert, fx_key, identity
+from .schema import number
+
+POLICY = "receiptor-1"
+TOTALS = (
+    "verified",
+    "provisional",
+    "unknown",
+    "fx_pending",
+    "possible_duplicate",
+    "excluded",
+    "processing",
+    "outside_period",
+)
+
+
+def rows_for(session, workspace_id: str):
+    return session.execute(
+        select(Receipt, Document, Job)
+        .join(Document, Receipt.document_id == Document.id)
+        .join(Job, Job.receipt_id == Receipt.id)
+        .where(
+            Receipt.workspace_id == workspace_id,
+            Document.workspace_id == workspace_id,
+            Job.workspace_id == workspace_id,
+        )
+        .order_by(Receipt.created, Receipt.id)
+    ).all()
+
+
+def value(receipt: Receipt, field: str) -> str | None:
+    return receipt.fields.get(field, {}).get("value")
+
+
+def key(value: str | None) -> str:
+    return re.sub(r"[^\w]", "", value.casefold()) if value else ""
+
+
+def like(receipt: Receipt, previous: Receipt) -> str | None:
+    a = [value(receipt, field) for field in ("merchant", "date", "currency", "total", "invoice_number")]
+    b = [value(previous, field) for field in ("merchant", "date", "currency", "total", "invoice_number")]
+    if a[2] != b[2] or not a[2] or not a[0] or key(a[0]) != key(b[0]):
+        return None
+    if a[-1] and b[-1]:
+        if key(a[-1]) != key(b[-1]):
+            return None
+        return "invoice" if not all((a[1], b[1])) or a[1] == b[1] else None
+    if a[1] and a[1] == b[1] and a[3] is not None and number(a[3]) == number(b[3]):
+        return "same_claims"
+    return None
+
+
+def duplicate_signature(reason: str, receipt: Receipt, previous: Receipt) -> list:
+    if reason == "exact":
+        return [reason]
+    return [
+        reason,
+        *[
+            value(row, field)
+            for row in (receipt, previous)
+            for field in ("merchant", "date", "currency", "total", "invoice_number")
+        ],
+    ]
+
+
+def duplicate_candidates(rows) -> dict[str, list[dict]]:
+    previous = []
+    result = {}
+    for receipt, document, _ in rows:
+        candidates = []
+        for other, source in previous:
+            reason = "exact" if document.sha256 == source.sha256 else like(receipt, other)
+            if not reason:
+                continue
+            signature = duplicate_signature(reason, receipt, other)
+            existing = receipt.decisions.get(other.id, {})
+            same_decision = existing.get("signature") == signature
+            action = existing.get("action") if same_decision else None
+            # An exact file always references the earliest source, so copies cannot exclude each other.
+            if reason == "exact" and any(item["reason"] == "exact" for item in candidates):
+                continue
+            candidates.append(
+                {
+                    "receipt_id": other.id,
+                    "filename": source.name,
+                    "reason": reason,
+                    "decision": action,
+                    "signature": signature,
+                }
+            )
+        result[receipt.id] = candidates
+        previous.append((receipt, document))
+    return result
+
+
+def needed_rate(receipt: Receipt, workspace: Workspace) -> tuple[str, str, str] | None:
+    total, base, date_value = (value(receipt, field) for field in ("total", "currency", "date"))
+    if total is not None and base and date_value:
+        return base, workspace.currency, date_value
+    return None
+
+
+def make_snapshot(session, workspace: Workspace) -> dict:
+    rows = rows_for(session, workspace.id)
+    duplicates = duplicate_candidates(rows)
+    pairs = {receipt.id: pair for receipt, _, _ in rows if (pair := needed_rate(receipt, workspace))}
+    keys = [fx_key(*pair) for pair in pairs.values() if pair[0] != pair[1]]
+    rates = {}
+    if keys:
+        rates = {
+            rate.cache_key: rate.observation
+            for rate in session.scalars(select(FXRow).where(FXRow.cache_key.in_(keys)))
+        }
+    counts = dict.fromkeys(TOTALS, 0)
+    arithmetic_total = {"verified": Decimal(0), "provisional": Decimal(0), "refunds": Decimal(0)}
+    result = []
+    for receipt, document, job in rows:
+        total = value(receipt, "total")
+        date_value = value(receipt, "date")
+        candidate = duplicates[receipt.id]
+        pair = pairs.get(receipt.id)
+        rate = (
+            (identity(pair[0], pair[2]) if pair[0] == pair[1] else rates.get(fx_key(*pair))) if pair else None
+        )
+        flags = receipt.result.get("flags", [])
+        out = bool(
+            date_value
+            and (
+                workspace.period_start
+                and date_value < workspace.period_start
+                or workspace.period_end
+                and date_value > workspace.period_end
+            )
+        )
+        if out:
+            status = "outside_period"
+        elif any(
+            c["decision"] == "confirm" or (c["reason"] == "exact" and c["decision"] != "keep_both")
+            for c in candidate
+        ):
+            status = "excluded"
+        elif job.state in ("queued", "processing"):
+            status = "processing"
+        elif any(c["decision"] is None for c in candidate):
+            status = "possible_duplicate"
+        elif total is None or pair is None:
+            status = "unknown"
+        elif not rate:
+            status = "fx_pending"
+        elif flags or job.state != "done":
+            status = "provisional"
+        else:
+            status = "verified"
+        if rate and status != "processing":
+            converted = convert(total, rate)
+        else:
+            converted = None
+        if status in ("verified", "provisional") and converted is not None:
+            arithmetic_total[status] += Decimal(converted)
+        if status == "verified" and Decimal(converted) < 0:
+            arithmetic_total["refunds"] += Decimal(converted)
+        counts[status] += 1
+        result.append(
+            {
+                "id": receipt.id,
+                "filename": document.name,
+                "pages": document.pages,
+                "revision": receipt.revision,
+                "merchant": value(receipt, "merchant"),
+                "date": date_value,
+                "currency": value(receipt, "currency"),
+                "total": total,
+                "tax": value(receipt, "tax"),
+                "category": value(receipt, "category"),
+                "converted": converted,
+                "inclusion": status,
+                "fx": rate,
+                "flags": flags,
+                "duplicates": candidate,
+                "job": {
+                    "id": job.id,
+                    "state": job.state,
+                    "attempt": job.attempt,
+                    "progress": job.progress,
+                    "error": job.error,
+                },
+            }
+        )
+    return snapshot_result(workspace, result, counts, arithmetic_total)
+
+
+def snapshot_result(workspace: Workspace, rows: list[dict], counts: dict, arithmetic_total: dict) -> dict:
+    scoped = {
+        "currency": workspace.currency,
+        "period_start": workspace.period_start,
+        "period_end": workspace.period_end,
+        "policy": POLICY,
+        "workspace": workspace.id,
+    }
+    fingerprint_data = {
+        **scoped,
+        "rows": [
+            [
+                r["id"],
+                r["revision"],
+                r["inclusion"],
+                r["total"],
+                r["converted"],
+                r["fx"]["id"] if r["fx"] else None,
+            ]
+            for r in rows
+        ],
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(fingerprint_data, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    by_category: dict[str, Decimal] = {}
+    by_date: dict[str, Decimal] = {}
+    for row in rows:
+        if row["inclusion"] != "verified":
+            continue
+        amount = Decimal(row["converted"])
+        for grouped, label in ((by_category, row["category"]), (by_date, row["date"])):
+            grouped[label] = grouped.get(label, Decimal(0)) + amount
+    series = {
+        "categories": [{"label": key, "amount": rounded(amount, workspace.currency)}
+                       for key, amount in sorted(by_category.items(), key=lambda item: -abs(item[1]))],
+        "dates": [{"label": key, "amount": rounded(amount, workspace.currency)}
+                  for key, amount in sorted(by_date.items())],
+    }
+    return {
+        **scoped,
+        "rows": rows,
+        "counts": counts,
+        "series": series,
+        "fingerprint": fingerprint,
+        "totals": {key: rounded(amount, workspace.currency) for key, amount in arithmetic_total.items()},
+    }
+
+
+def csv_text(value) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    return (
+        "'" + text
+        if text.startswith(("\t", "\r", "\n")) or text.lstrip().startswith(("=", "+", "-", "@"))
+        else text
+    )
+
+
+def render_csv(snapshot: dict) -> str:
+    buffer = io.StringIO(newline="")
+    output = csv.writer(buffer)
+    output.writerow(
+        [
+            "receipt_id",
+            "filename",
+            "merchant",
+            "date",
+            "category",
+            "original_currency",
+            "original_total",
+            "tax",
+            "report_currency",
+            "converted_claim",
+            "verified_contribution",
+            "provisional_contribution",
+            "inclusion",
+            "fx_rate",
+            "fx_date",
+            "flags",
+            "fingerprint",
+        ]
+    )
+    for row in snapshot["rows"]:
+        fx = row["fx"] or {}
+        output.writerow(
+            [
+                row["id"],
+                csv_text(row["filename"]),
+                csv_text(row["merchant"]),
+                row["date"],
+                row["category"],
+                row["currency"],
+                row["total"],
+                row["tax"],
+                snapshot["currency"],
+                row["converted"],
+                row["converted"] if row["inclusion"] == "verified" else None,
+                row["converted"] if row["inclusion"] == "provisional" else None,
+                row["inclusion"],
+                fx.get("rate"),
+                fx.get("observed_date"),
+                "|".join(row["flags"]),
+                snapshot["fingerprint"],
+            ]
+        )
+    return buffer.getvalue()

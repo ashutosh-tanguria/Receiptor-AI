@@ -1,0 +1,107 @@
+export type Workspace = {
+  id: string; token: string; name: string; reporting_currency: string;
+  period_start: string | null; period_end: string | null; demo: boolean; revision: number;
+};
+export type Inclusion = "verified" | "provisional" | "unknown" | "fx_pending" | "possible_duplicate" | "excluded" | "processing" | "outside_period";
+export type Fx = {
+  id: string; base: string; quote: string; requested_date: string; observed_date: string;
+  rate: string; source: string; providers: { key?: string; date?: string; rate?: string }[]; fetched_at: string | null;
+};
+export type Candidate = { receipt_id: string; filename: string; reason: string; decision: string | null };
+export type Row = {
+  id: string; filename: string; pages: number; revision: number; merchant: string | null;
+  date: string | null; currency: string | null; total: string | null; tax: string | null;
+  category: string | null; converted: string | null; inclusion: Inclusion; fx: Fx | null;
+  flags: string[]; duplicates: Candidate[];
+  job: { id: string; state: string; progress: string; attempt: number; error: string | null };
+};
+export type Usage = { provider: string; model: string; actual_model?: string; purpose: string; status: string; ms?: number };
+export type Snapshot = {
+  fingerprint: string; currency: string; period_start: string | null; period_end: string | null;
+  rows: Row[]; counts: Record<Inclusion, number>; totals: Record<"verified" | "provisional" | "refunds", string>;
+  series: Record<"categories" | "dates", {label: string; amount: string}[]>; usage: Usage[];
+};
+export type Field = {
+  value: string | null; confidence: string; status: string; reasons: string[];
+  quote: string | null; page: number | null; evidence_ref: string | null; alternatives: string[];
+  source_kind: string | null;
+};
+export type Evidence = { id: string; page: number; kind: string; text: string; box: number[] | null };
+export type Receipt = Row & {
+  fields: Record<string, Field>; evidence: Evidence[]; fingerprint: string;
+  result: { arithmetic?: string; expected?: string | null; source?: string; metadata?: { document_kind: string; tax_inclusion: string } };
+  audit: { kind: string; revision: number; created: string }[];
+};
+export type Proof = Snapshot & { kind: Inclusion; stale: boolean; included: Row[]; other: Row[]; method: string };
+export type UploadResult = { name: string; receipt_id?: string; state?: string; error?: string };
+export type Answer = {
+  answer: string; interpretation: string; fingerprint: string;
+  citations: { id: string; merchant: string; date: string | null; amount: string | null; rate: string | null; rate_date: string | null }[];
+};
+export type Ready = { status: string; ocr: boolean; ai_configured: boolean; mode: string };
+
+export const statusLabels: Record<Inclusion, string> = {
+  verified: "Verified", provisional: "Needs review", unknown: "Unknown amount or date", fx_pending: "FX pending",
+  possible_duplicate: "Possible duplicate", excluded: "Excluded duplicate", processing: "Processing", outside_period: "Outside period",
+};
+export const categories = ["food", "travel", "accommodation", "shopping", "subscriptions", "office", "other"];
+export const currencies = ["INR", "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "CHF", "SGD", "AED", "KWD"];
+export const fieldLabels: Record<string, string> = {
+  merchant: "Merchant", date: "Receipt date", currency: "Currency", total: "Printed total", tax: "Printed tax",
+  category: "Category", invoice_number: "Invoice reference", subtotal: "Subtotal", discount: "Discount",
+  tip: "Tip", service_charge: "Service charge", shipping: "Shipping", rounding: "Rounding",
+};
+export const stages: Record<string, string> = {
+  queued: "Queued", prepare: "Preparing source", ocr_evidence: "Reading source", extract: "Extracting fields",
+  match_evidence: "Matching evidence", validate: "Checking amounts", targeted_verify: "Re-reading uncertain fields",
+  review: "Routing to review", historical_fx: "Checking historical FX", saved: "Saved",
+};
+export const formatFlag = (flag: string) => {
+  const labels: Record<string, string> = {
+    TOTAL_MISMATCH: "Printed total differs from the breakdown", DOCUMENT_KIND_REVIEW: "Document type needs review",
+    MODEL_RETRY_AVAILABLE: "AI extraction unavailable", INVALID_MINOR_UNIT: "Amount has invalid currency precision",
+    REFUND_NEEDS_EVIDENCE: "Refund direction needs source evidence",
+  };
+  return labels[flag] ?? flag.toLowerCase().replaceAll("_", " ").replace(/^./, ch => ch.toUpperCase());
+};
+export const currencyText = (amount: string | null, currency: string | null, includeCode = true) => {
+  if (amount === null) return "—";
+  const [whole, fraction] = amount.split(".");
+  const formatted = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (fraction ? `.${fraction}` : "");
+  return `${includeCode && currency ? `${currency} ` : ""}${formatted}`;
+};
+
+const base = (process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+export async function api(path: string, token?: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (typeof init.body === "string") headers.set("Content-Type", "application/json");
+  let response: Response;
+  try {
+    response = await fetch(base + path, { ...init, headers, cache: "no-store", signal: init.signal ?? AbortSignal.timeout(55000) });
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") throw err;
+    throw new ApiError("The receipt service could not be reached. Retry to reconnect.", 0);
+  }
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({})) as { message?: string };
+    throw new ApiError(error.message ?? `Request failed (${response.status}).`, response.status);
+  }
+  return response;
+}
+export async function json<T>(path: string, token?: string, init?: RequestInit): Promise<T> {
+  return (await api(path, token, init)).json() as Promise<T>;
+}
+export async function download(path: string, token: string, filename: string) {
+  const response = await api(path, token);
+  const href = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(href), 2000);
+}

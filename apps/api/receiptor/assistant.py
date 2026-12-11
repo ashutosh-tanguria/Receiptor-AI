@@ -1,0 +1,154 @@
+import re
+from decimal import Decimal
+
+from .finance import rounded
+from .schema import QueryPlan, iso_date
+
+ALIASES = {
+    "food": "food|dining|meals|restaurants",
+    "travel": "travel|transport|transit",
+    "accommodation": "accommodation|hotels|lodging",
+    "shopping": "shopping|retail",
+    "subscriptions": "subscriptions?",
+    "office": "office|stationery",
+    "other": "other",
+}
+PLANNER = """Convert the expense question into the supplied read-only query schema. Supported actions are
+summary, receipts, flagged, fx and compare. Use unsupported for unclear requests, external information,
+mutations, policies or questions outside the configured expense workspace. Never provide totals, code,
+URLs, SQL, permissions or receipt IDs. Only map constraints actually in the question. If a question
+contains a filter the schema cannot represent or asks for all spending in an unspecified relative period,
+return unsupported. For an explicit merchant, use its exact phrase. Use only ISO dates."""
+
+
+def local_plan(question: str) -> QueryPlan:
+    text = question.lower().strip(" ?.!")
+    if re.fullmatch(
+        r"(?:show|list|which|what are)(?: me)? (?:my |the )?(?:flagged receipts|receipts (?:need|that need) review)",
+        text,
+    ):
+        return QueryPlan(action="flagged")
+    category = next((name for name, rx in ALIASES.items() if re.search(rf"\b(?:{rx})\b", text)), None)
+    scope = "|".join(ALIASES.values())
+    grammar = rf"(?:(?:how much (?:did i |do i )?spend(?: on)?|show(?: me)? (?:my )?(?:total )?spending(?: on| for)?|total(?: spend(?:ing)?)?)(?: (?:{scope}|overall))?|(?:{scope}) spending)"
+    date_tail = r"(?: (?:from|between) (\d{4}-\d{2}-\d{2}) (?:to|and) (\d{4}-\d{2}-\d{2}))?"
+    match = re.fullmatch(grammar + date_tail, text)
+    if match and all(day is None or iso_date(day) for day in match.groups()):
+        try:
+            return QueryPlan(action="summary", category=category, start=match[1], end=match[2])
+        except ValueError:
+            pass
+    if re.fullmatch(r"(?:show|list)(?: me)? (?:my |the )?(?:receipts|expenses)", text):
+        return QueryPlan(action="receipts")
+    if re.fullmatch(r"(?:show|explain)(?: me)? (?:the )?(?:historical )?(?:fx|exchange rates?)", text):
+        return QueryPlan(action="fx")
+    return QueryPlan(action="unsupported")
+
+
+def subset(plan: QueryPlan, source: list[dict], start: str | None, end: str | None) -> list[dict]:
+    result = []
+    for row in source:
+        if row["inclusion"] == "outside_period":
+            continue
+        if plan.category and row["category"] != plan.category:
+            continue
+        if plan.merchant and plan.merchant.casefold() not in (row["merchant"] or "").casefold():
+            continue
+        if row["date"] and (start and row["date"] < start or end and row["date"] > end):
+            continue
+        result.append(row)
+    return result
+
+
+def answer(plan: QueryPlan, snapshot: dict, interpretation: str) -> dict:
+    currency = snapshot["currency"]
+    base = {
+        "fingerprint": snapshot["fingerprint"],
+        "interpretation": interpretation,
+        "action": plan.action,
+        "citations": [],
+        "facts": None,
+    }
+    if plan.action == "unsupported":
+        return {
+            **base,
+            "answer": "I couldn’t map that to a supported ledger question. Try asking for total "
+            "spending, a category such as food or travel, exchange rates, or receipts that need review.",
+        }
+    start = max(filter(None, (plan.start, snapshot["period_start"])), default=None)
+    end = min(filter(None, (plan.end, snapshot["period_end"])), default=None)
+    rows = subset(plan, snapshot["rows"], start, end) if not (start and end and start > end) else []
+    if plan.action == "flagged":
+        rows = [
+            row
+            for row in rows
+            if row["flags"]
+            or row["inclusion"] in {"excluded", "possible_duplicate", "fx_pending", "unknown", "provisional"}
+        ]
+    if plan.action == "fx":
+        rows = [row for row in rows if row["fx"]]
+    verified = [row for row in rows if row["inclusion"] == "verified"]
+
+    def spend(_rows):
+        return rounded(
+            sum((Decimal(row["converted"]) for row in _rows if row["inclusion"] == "verified"), Decimal(0)),
+            currency,
+        )
+
+    amount = spend(verified)
+    scope = plan.category or plan.merchant or "overall"
+    period = "all dates" if not start and not end else f"{start or 'earliest'} to {end or 'latest'}"
+    if plan.action == "summary":
+        cited = verified
+        sentence = f"Verified {scope} spending is {currency} {amount} for {period}."
+    elif plan.action == "compare":
+        if (snapshot["period_start"] and plan.compare_start < snapshot["period_start"]) or (
+            snapshot["period_end"] and plan.compare_end > snapshot["period_end"]
+        ):
+            return {**base, "answer": "The comparison falls outside the workspace reporting period."}
+        comparison = subset(plan, snapshot["rows"], plan.compare_start, plan.compare_end)
+        compared = spend(comparison)
+        cited = list(
+            {
+                row["id"]: row
+                for row in [*verified, *[row for row in comparison if row["inclusion"] == "verified"]]
+            }.values()
+        )
+        sentence = (
+            f"Verified {scope} spending was {currency} {amount} from {period}, and "
+            f"{currency} {compared} from {plan.compare_start} to {plan.compare_end}."
+        )
+    else:
+        cited = rows
+        summary = {
+            "fx": "receipts have a supported historical rate",
+            "flagged": "receipts need attention",
+            "receipts": "receipts match the query",
+        }[plan.action]
+        sentence = f"{len(rows)} {summary} for {period}."
+    unresolved = sum(row["inclusion"] not in ("verified", "excluded") for row in rows)
+    if plan.action in ("summary", "compare") and unresolved:
+        sentence += f" {unresolved} unverified or pending receipts in the first scope are outside that total."
+    return {
+        **base,
+        "answer": sentence,
+        "facts": {
+            "amount": amount,
+            "currency": currency,
+            "unresolved": unresolved,
+            "start": start,
+            "end": end,
+        },
+        "citations": [
+            {
+                "id": row["id"],
+                "merchant": row["merchant"] or row["filename"],
+                "date": row["date"],
+                "amount": row["converted"],
+                "inclusion": row["inclusion"],
+                "rate": row["fx"]["rate"] if row["fx"] else None,
+                "rate_date": row["fx"]["observed_date"] if row["fx"] else None,
+            }
+            for row in cited[:100]
+        ],
+    }

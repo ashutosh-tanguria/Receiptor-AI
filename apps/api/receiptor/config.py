@@ -1,0 +1,54 @@
+from pathlib import Path
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore", env_ignore_empty=True)
+
+    database_url: str = f"sqlite:///{ROOT / '.receiptor' / 'local.sqlite3'}"
+    frontend_origin: str = "http://localhost:3000"
+    public_mode: bool = False
+    ocr_languages: str = "eng+fra+jpn+hin"
+    ocr_binary: str = "tesseract"
+    max_upload_size_mb: int = Field(10, ge=1, le=10)
+    max_files_per_batch: int = Field(10, ge=1, le=10)
+    max_pdf_pages: int = Field(5, ge=1, le=5)
+    max_workspace_bytes: int = Field(30_000_000, ge=10_000_000)
+    fx_max_stale_days: int = Field(7, ge=0, le=7)
+    max_verification_attempts: int = Field(1, ge=0, le=1)
+    gemini_api_key: SecretStr | None = None
+    gemini_model: str = ""
+    groq_api_key: SecretStr | None = None
+    groq_vision_model: str = ""
+    groq_text_model: str = ""
+    openrouter_api_key: SecretStr | None = None
+    openrouter_vision_model: str = ""
+    openrouter_text_model: str = ""
+    ai_primary_provider: str = "gemini"
+    ai_fallback_providers: str = "groq,openrouter"
+    ai_free_tier_confirmed: bool = False
+    ai_allow_paid_models: bool = False
+    ai_global_daily_call_cap: int = Field(40, ge=0, le=500)
+    ai_workspace_call_cap: int = Field(16, ge=0, le=100)
+    supabase_url: str = ""
+    supabase_service_role_key: SecretStr | None = None
+    supabase_receipts_bucket: str = "receipts"
+
+    @model_validator(mode="after")
+    def validate_public_mode(self):
+        if self.ai_allow_paid_models:
+            raise ValueError("This release only supports free AI routes")
+        if self.public_mode and (
+            not self.database_url.startswith(("postgres://", "postgresql://", "postgresql+psycopg://"))
+            or not self.frontend_origin.startswith("https://")
+            or not self.supabase_url.startswith("https://")
+            or not self.supabase_service_role_key
+        ):
+            raise ValueError("Public mode requires PostgreSQL, private Supabase storage and an HTTPS origin")
+        if not self.frontend_origin.startswith(("http://", "https://")) or "*" in self.frontend_origin:
+            raise ValueError("Set one explicit frontend origin")
+        return self

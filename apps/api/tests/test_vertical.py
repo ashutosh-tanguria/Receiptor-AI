@@ -1,0 +1,181 @@
+import csv
+import io
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from receiptor import fx
+from receiptor.config import Settings
+from receiptor.documents import evidence, ocr_installed, prepare
+from receiptor.evidence import local_extract, match_fields
+from receiptor.main import create_app
+
+FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "samples"
+
+
+@pytest.fixture
+def harness(tmp_path):
+    settings = Settings(
+        database_url=f"sqlite:///{tmp_path / 'work.sqlite'}",
+        _env_file=None,
+        ai_free_tier_confirmed=False,
+        public_mode=False,
+    )
+    app = create_app(settings, start_worker=False)
+    with TestClient(app) as client:
+        yield client, app.state.service
+
+
+def new(client, **body):
+    response = client.post("/api/workspaces", json=body)
+    assert response.status_code == 201, response.text
+    workspace = response.json()
+    return workspace["id"], {"Authorization": f"Bearer {workspace['token']}"}
+
+
+def upload(client, ws, headers, *files):
+    return client.post(
+        f"/api/workspaces/{ws}/documents", headers=headers, files=[("files", file) for file in files]
+    )
+
+
+def local_lines(filename, settings):
+    if not ocr_installed(settings):
+        pytest.skip("Tesseract and language packs required for a real OCR check")
+    path = FIXTURES / filename
+    return evidence(
+        settings, prepare(path.read_bytes(), "application/pdf" if path.suffix == ".pdf" else "image/png")
+    )
+
+
+def process_next(service):
+    claimed = service.db.claim()
+    assert claimed
+    service.process(*claimed)
+
+
+def test_live_local_ocr_pdf_evidence():
+    settings = Settings(_env_file=None)
+    fixtures = {
+        "clean_gst.png": ("850.00", "INR", "2026-12-01", "40.48"),
+        "hotel_fr.pdf": ("120.00", "EUR", "2026-11-30", "10.00"),
+        "receipt_jp.png": ("3000", "JPY", "2026-11-30", None),
+        "scan_pdf.pdf": ("700.00", "INR", "2026-12-04", None),
+        "cropped_total.png": (None, "INR", "2026-12-01", "40.48"),
+        "ambiguous.png": ("16.00", None, None, None),
+        "untrusted_text.png": ("100.00", "INR", "2026-12-03", None),
+    }
+    for fixture, expected in fixtures.items():
+        lines = local_lines(fixture, settings)
+        extracted = local_extract(lines)
+        fields = match_fields(extracted, lines, "ocr")
+        values = tuple(fields[name]["value"] for name in ("total", "currency", "date", "tax"))
+        assert values == expected, (fixture, fields)
+        if fields["total"]["value"]:
+            source = next(line for line in lines if line["id"] == fields["total"]["evidence_ref"])
+            assert source["page"] >= 1 and (source["box"] or source["kind"] == "pdf_text")
+
+
+def test_batch_to_csv_retry_restart_and_workspace_isolation(harness):
+    client, service = harness
+    if not ocr_installed(service.settings):
+        pytest.skip("Tesseract and language packs required")
+    workspace, access = new(client)
+    stranger, stranger_access = new(client)
+    clean = (FIXTURES / "clean_gst.png").read_bytes()
+    batch = upload(
+        client,
+        workspace,
+        access,
+        ("clean.png", clean, "image/png"),
+        ("bad.png", b"spoofed", "image/png"),
+        ("duplicate.png", clean, "image/png"),
+    )
+    assert batch.status_code == 202, batch.text
+    first, invalid, second = batch.json()["files"]
+    receipt = f"/api/receipts/{first['receipt_id']}"
+    assert "error" in invalid
+    assert client.get(receipt, headers=stranger_access).status_code == 404
+    assert client.get(f"{receipt}/preview/1", headers=stranger_access).status_code == 404
+    assert client.post(f"{receipt}/retry", headers=stranger_access).status_code == 404
+    assert client.get(f"/api/jobs/{first['job_id']}", headers=stranger_access).status_code == 404
+    assert client.get(f"/api/workspaces/{workspace}/export", headers=stranger_access).status_code == 404
+    assert client.get("/api/proofs/verified").status_code == 401
+    process_next(service)
+    process_next(service)
+    with TestClient(create_app(service.settings, start_worker=False)) as restarted:
+        assert restarted.get(f"{receipt}/preview/1", headers=access).headers["content-type"] == "image/jpeg"
+        summary = restarted.get(f"/api/workspaces/{workspace}/analytics", headers=access).json()
+        assert summary["totals"]["verified"] == "850.00"
+        assert summary["counts"]["excluded"] == 1
+        assert (
+            restarted.get(f"/api/workspaces/{stranger}/analytics", headers=stranger_access).json()["rows"]
+            == []
+        )
+        assert restarted.get(receipt, headers=access).json()["result"]["arithmetic"] == "pass"
+        assert (
+            restarted.get(f"/api/receipts/{second['receipt_id']}", headers=access).json()["inclusion"]
+            == "excluded"
+        )
+
+    detail = client.get(receipt, headers=access).json()
+    patch = {"revision": detail["revision"], "changes": {"category": "office"}}
+    assert client.patch(receipt, headers=access, json=patch).status_code == 200
+    assert client.patch(receipt, headers=access, json=patch).status_code == 409
+    summary = client.get(f"/api/workspaces/{workspace}/analytics", headers=access).json()
+    proof = client.get("/api/proofs/verified", headers=access).json()
+    export = client.get(f"/api/workspaces/{workspace}/export", headers=access)
+    rows = list(csv.DictReader(io.StringIO(export.text)))
+    assert rows[0]["category"] == "office"
+    assert sum(float(row["verified_contribution"] or 0) for row in rows) == 850
+    assert export.headers["x-receipt-fingerprint"] == proof["fingerprint"] == summary["fingerprint"]
+    assert [r["id"] for r in proof["included"]] == [first["receipt_id"]]
+    query = client.post(
+        f"/api/workspaces/{workspace}/assistant/query",
+        headers=access,
+        json={"question": "How much did I spend on office?"},
+    ).json()
+    assert query["facts"]["amount"] == "850.00" and query["citations"][0]["id"] == first["receipt_id"]
+    assert client.delete(f"/api/workspaces/{workspace}", headers=access).status_code == 202
+    assert client.get(receipt, headers=access).status_code == 401
+    service.cleanup()
+
+
+def test_durable_attempts_fence_old_worker(harness):
+    from receiptor.db import Job
+
+    client, service = harness
+    workspace, auth = new(client)
+    png = (FIXTURES / "clean_gst.png").read_bytes()
+    queued = upload(client, workspace, auth, ("clean.png", png, "image/png")).json()["files"][0]
+    job, token = service.db.claim()
+    assert job == queued["job_id"]
+    with service.db.session(write=True) as session:
+        session.get(Job, job).lease = 0
+    next_job, next_token = service.db.claim()
+    assert job == next_job and token != next_token
+    assert service.db.claim() is None
+    with service.db.session() as session:
+        assert service.db.active_job(session, job, token) is None
+        assert service.db.active_job(session, job, next_token) is not None
+
+
+def test_fx_validation_and_identity():
+    from decimal import Decimal
+
+    body = {"base": "USD", "quote": "INR", "date": "2025-06-13", "rate": Decimal("85.92")}
+    validated = fx.validate_rate(body, "USD", "INR", "2025-06-14", 7)
+    assert validated["observed_date"] == "2025-06-13"
+    assert fx.convert("25.00", validated) == "2148.00"
+    for invalid in (
+        {"date": "2025-06-15"},
+        {"date": "2025-06-06"},
+        {"quote": "USD"},
+        {"rate": "0"},
+        {"rate": "NaN"},
+        {"rate": "Infinity"},
+    ):
+        with pytest.raises(ValueError):
+            fx.validate_rate({**body, **invalid}, "USD", "INR", "2025-06-14", 7)
+    assert fx.convert("25", fx.identity("JPY", "2025-06-14")) == "25"

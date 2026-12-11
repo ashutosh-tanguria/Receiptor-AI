@@ -1,0 +1,575 @@
+import secrets
+import threading
+import time
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from typing import Annotated
+
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from sqlalchemy import select, text
+from starlette.datastructures import UploadFile
+from starlette.requests import ClientDisconnect
+
+from .assistant import PLANNER, answer, local_plan
+from .config import Settings
+from .db import (
+    JOB_ATTEMPTS,
+    Audit,
+    Database,
+    Document,
+    Job,
+    Preview,
+    Receipt,
+    SourceBlob,
+    Usage,
+    Workspace,
+    digest,
+    new_token,
+)
+from .documents import ocr_installed
+from .evidence import field_status
+from .finance import finance
+from .ledger import duplicate_candidates, make_snapshot, render_csv, rows_for
+from .providers import ProviderPool
+from .schema import (
+    Correction,
+    DuplicateDecision,
+    QueryPlan,
+    Question,
+    WorkspaceInput,
+    WorkspaceUpdate,
+    normalize,
+)
+from .service import Service, configured_demo_files, make_preview
+from .storage import PrivateStorage
+
+Auth = Annotated[str | None, Header(alias="Authorization")]
+
+
+def error(status, code, message):
+    raise HTTPException(status, {"code": code, "message": message})
+
+
+def view_workspace(workspace: Workspace) -> dict:
+    return {
+        "id": workspace.id,
+        "name": workspace.name,
+        "reporting_currency": workspace.currency,
+        "period_start": workspace.period_start,
+        "period_end": workspace.period_end,
+        "demo": workspace.demo,
+        "revision": workspace.revision,
+    }
+
+
+def owner(session, authorization: str | None, workspace_id: str | None = None, *, write=False):
+    if not authorization or not authorization.startswith("Bearer ") or len(authorization) != 50:
+        error(401, "workspace_token_required", "An active workspace token is required")
+    hashed = digest(authorization[7:])
+    query = select(Workspace).where(Workspace.token_hash == hashed, ~Workspace.deleting)
+    workspace = session.scalar(query.with_for_update(read=not write))
+    if workspace is None or not secrets.compare_digest(workspace.token_hash, hashed):
+        error(401, "invalid_workspace_token", "Workspace access has expired or is invalid")
+    if workspace_id is not None and workspace.id != workspace_id:
+        error(404, "not_found", "Resource was not found in this workspace")
+    return workspace
+
+
+def scoped(session, model, resource_id, workspace):
+    record = session.scalar(select(model).where(model.id == resource_id, model.workspace_id == workspace.id))
+    if record is None:
+        error(404, "not_found", "Resource was not found in this workspace")
+    return record
+
+
+def checked_edit(session, authorization, receipt_id, revision):
+    workspace = owner(session, authorization, write=True)
+    receipt = scoped(session, Receipt, receipt_id, workspace)
+    job = session.scalar(
+        select(Job).where(Job.receipt_id == receipt.id, Job.workspace_id == workspace.id).with_for_update()
+    )
+    if receipt.revision != revision or job.state in ("queued", "processing"):
+        error(409, "revision_conflict", "Receipt changed or is processing. Reload it before editing.")
+    return workspace, receipt, job
+
+
+def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAPI:
+    config = settings or Settings()
+    db = Database(config)
+    service = Service(config, db, ProviderPool(config, db), PrivateStorage(config))
+
+    @asynccontextmanager
+    async def lifespan(_):
+        db.migrate()
+        worker = threading.Thread(target=service.run, name="receiptor-worker", daemon=True)
+        if start_worker:
+            worker.start()
+        try:
+            yield
+        finally:
+            service.stop.set()
+            service.wake.set()
+            if start_worker:
+                worker.join(timeout=2)
+
+    api = FastAPI(
+        title="Receiptor AI",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url=None if config.public_mode else "/docs",
+        redoc_url=None,
+        openapi_url=None if config.public_mode else "/openapi.json",
+    )
+    api.state.service = service
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=[config.frontend_origin],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key",
+        ],
+        expose_headers=["X-Receipt-Fingerprint"],
+    )
+
+    @api.middleware("http")
+    async def request_limits(request: Request, call_next):
+        cap = 2 * config.max_workspace_bytes if request.url.path.endswith("/documents") else 65536
+        raw_length = request.headers.get("content-length")
+        if raw_length is not None and (not raw_length.isdecimal() or int(raw_length) > cap):
+            return JSONResponse(
+                {"code": "request_too_large", "message": "Request exceeds the size limit"}, 413
+            )
+        receive = request.receive
+        consumed = 0
+        exceeded = False
+
+        async def bounded_receive():
+            nonlocal consumed, exceeded
+            message = await receive()
+            consumed += len(message.get("body", b""))
+            if consumed > cap:
+                exceeded = True
+                raise ClientDisconnect()
+            return message
+
+        request._receive = bounded_receive
+        try:
+            response = await call_next(request)
+        except ClientDisconnect:
+            if not exceeded:
+                raise
+            response = Response(status_code=413)
+        if exceeded:
+            response = JSONResponse(
+                {"code": "request_too_large", "message": "Request exceeds the size limit"}, 413
+            )
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @api.exception_handler(HTTPException)
+    async def http_error(_, exc):
+        details = (
+            exc.detail if isinstance(exc.detail, dict) else {"code": "request_error", "message": exc.detail}
+        )
+        return JSONResponse(details, exc.status_code)
+
+    @api.exception_handler(RequestValidationError)
+    async def validation_error(_, exc):
+        return JSONResponse(
+            {
+                "code": "invalid_request",
+                "message": "Check the submitted values",
+                "details": [
+                    {"field": ".".join(map(str, item["loc"])), "message": item["msg"]}
+                    for item in exc.errors()
+                ],
+            },
+            422,
+        )
+
+    @api.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    @api.get("/ready")
+    def ready():
+        with db.session() as session:
+            session.execute(text("SELECT 1"))
+        return {
+            "status": "ready",
+            "ocr": ocr_installed(config),
+            "ai_configured": bool(service.providers.routes()),
+            "mode": "configured_live" if config.public_mode else "local",
+        }
+
+    def throttle(session, request: Request, key: str, cap: int):
+        # Do not accept arbitrary X-Forwarded-For values. Configure the trusted edge in Uvicorn.
+        ip = request.client.host if request.client else "unknown"
+        hour = int(time.time()) // 3600
+        expires = (hour + 2) * 3600
+        if not db.reserve(session, f"{key}:{digest(ip)}:{hour}", cap, expires):
+            error(429, "rate_limit", "Too many requests. Try again later.")
+
+    @api.post("/api/workspaces", status_code=201)
+    def create_workspace(body: WorkspaceInput, request: Request):
+        token, hashed = new_token()
+        with db.session(write=True) as session:
+            throttle(session, request, "workspaces", 15)
+            day = datetime.now(UTC).date().isoformat()
+            if not db.reserve(session, f"workspaces:global:{day}", 60, int(time.time()) + 172800):
+                error(429, "rate_limit", "New workspace capacity is full. Try another day.")
+            workspace = Workspace(
+                token_hash=hashed,
+                name=body.name,
+                currency=body.reporting_currency,
+                period_start=body.period_start,
+                period_end=body.period_end,
+                demo=body.demo,
+            )
+            session.add(workspace)
+            session.flush()
+            result = view_workspace(workspace)
+            if body.demo:
+                files = configured_demo_files()
+                if not files:
+                    error(503, "demo_unavailable", "Synthetic samples are unavailable on this server")
+                service.enqueue(session, workspace, files)
+        service.wake.set()
+        return {**result, "token": token}
+
+    @api.get("/api/workspaces/{workspace_id}")
+    def get_workspace(workspace_id: str, authorization: Auth = None):
+        with db.session() as session:
+            return view_workspace(owner(session, authorization, workspace_id))
+
+    @api.patch("/api/workspaces/{workspace_id}")
+    def update_workspace(workspace_id: str, body: WorkspaceUpdate, authorization: Auth = None):
+        with db.session(write=True) as session:
+            workspace = owner(session, authorization, workspace_id, write=True)
+            if body.revision != workspace.revision:
+                error(409, "revision_conflict", "Workspace preferences changed. Reload before saving.")
+            workspace.name, workspace.currency = body.name, body.reporting_currency
+            workspace.period_start, workspace.period_end = body.period_start, body.period_end
+            workspace.revision += 1
+            result = view_workspace(workspace)
+        service.wake.set()
+        return result
+
+    @api.delete("/api/workspaces/{workspace_id}", status_code=202)
+    def delete_workspace(workspace_id: str, authorization: Auth = None):
+        with db.session(write=True) as session:
+            workspace = owner(session, authorization, workspace_id, write=True)
+            workspace.deleting = True
+        service.wake.set()
+        return {"state": "deleting"}
+
+    @api.post("/api/workspaces/{workspace_id}/documents", status_code=202)
+    async def upload(
+        workspace_id: str,
+        request: Request,
+        authorization: Auth = None,
+        idempotency_key: str | None = Header(None, max_length=80),
+    ):
+        from starlette.concurrency import run_in_threadpool
+
+        def authorize():
+            with db.session(write=True) as session:
+                workspace = owner(session, authorization, workspace_id, write=True)
+                if workspace.demo:
+                    error(403, "demo_read_only_uploads", "Start a standard workspace to upload files")
+                throttle(session, request, "uploads", 25)
+
+        await run_in_threadpool(authorize)
+        if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+            error(415, "multipart_required", "Upload JPG, PNG or PDF files using multipart form data")
+        max_bytes = config.max_upload_size_mb * 1_048_576
+        files = []
+        async with request.form(max_files=config.max_files_per_batch, max_fields=2) as form:
+            batch = form.getlist("files")
+            if not batch or any(not isinstance(value, UploadFile) for value in batch):
+                error(400, "files_required", "Select one or more receipt files")
+            loaded = 0
+            for file in batch:
+                if (file.size or 0) > max_bytes:
+                    files.append((file.filename, f"File exceeds {config.max_upload_size_mb} MB"))
+                    continue
+                data = await file.read(max_bytes + 1)
+                loaded += len(data)
+                if loaded > config.max_workspace_bytes:
+                    files.append((file.filename, "Batch processing size limit reached"))
+                else:
+                    files.append((file.filename, data if len(data) <= max_bytes else "File too large"))
+
+        def persist():
+            with db.session(write=True) as session:
+                workspace = owner(session, authorization, workspace_id, write=True)
+                return service.enqueue(session, workspace, files, idempotency_key)
+
+        result = await run_in_threadpool(persist)
+        service.wake.set()
+        return {"files": result}
+
+    @api.get("/api/jobs/{job_id}")
+    def get_job(job_id: str, authorization: Auth = None):
+        with db.session() as session:
+            workspace = owner(session, authorization)
+            job = scoped(session, Job, job_id, workspace)
+            return {
+                "id": job.id,
+                "state": job.state,
+                "progress": job.progress,
+                "attempt": job.attempt,
+                "retry_available": job.state == "retryable",
+                "error": job.error,
+            }
+
+    @api.get("/api/workspaces/{workspace_id}/receipts")
+    @api.get("/api/workspaces/{workspace_id}/analytics")
+    def analytics(workspace_id: str, authorization: Auth = None):
+        with db.session() as session:
+            workspace = owner(session, authorization, workspace_id)
+            snapshot = make_snapshot(session, workspace)
+            usages = [
+                {
+                    "provider": row.provider,
+                    "model": row.model,
+                    "status": row.status,
+                    "purpose": row.purpose,
+                    **row.data,
+                }
+                for row in session.scalars(
+                    select(Usage).where(Usage.workspace_id == workspace.id).order_by(Usage.created)
+                )
+            ]
+            snapshot["usage"] = usages
+            return snapshot
+
+    @api.get("/api/receipts/{receipt_id}")
+    def detail(receipt_id: str, authorization: Auth = None):
+        with db.session() as session:
+            workspace = owner(session, authorization)
+            receipt = scoped(session, Receipt, receipt_id, workspace)
+            snapshot = make_snapshot(session, workspace)
+            row = next(row for row in snapshot["rows"] if row["id"] == receipt.id)
+            audit = [
+                {"kind": event.kind, "revision": event.revision, "created": event.created, "data": event.data}
+                for event in session.scalars(
+                    select(Audit)
+                    .where(Audit.receipt_id == receipt.id, Audit.workspace_id == workspace.id)
+                    .order_by(Audit.created)
+                )
+            ]
+            return {
+                **row,
+                "fields": receipt.fields,
+                "evidence": receipt.evidence,
+                "result": receipt.result,
+                "fingerprint": snapshot["fingerprint"],
+                "audit": audit,
+            }
+
+    @api.get("/api/receipts/{receipt_id}/preview/{page}")
+    def preview_page(receipt_id: str, page: int, authorization: Auth = None):
+        with db.session() as session:
+            workspace = owner(session, authorization)
+            receipt = scoped(session, Receipt, receipt_id, workspace)
+            document = scoped(session, Document, receipt.document_id, workspace)
+            stored = session.get(Preview, (document.id, page))
+            if not stored:
+                source = session.get(SourceBlob, document.id)
+                if source and 1 <= page <= document.pages:
+                    stored = make_preview(source, document, page)
+            if not stored:
+                error(404, "preview_pending", "This preview is not available yet")
+            return Response(
+                stored.image if hasattr(stored, "image") else stored.data, media_type="image/jpeg"
+            )
+
+    @api.patch("/api/receipts/{receipt_id}")
+    def edit(receipt_id: str, body: Correction, authorization: Auth = None):
+        with db.session(write=True) as session:
+            workspace, receipt, _ = checked_edit(session, authorization, receipt_id, body.revision)
+            fields = dict(receipt.fields)
+            changes = {}
+            for name in set(body.changes) | set(body.confirmations):
+                prior = fields.get(name, field_status())
+                if name in body.changes:
+                    value = normalize(name, body.changes[name])
+                else:
+                    value = prior["value"]
+                    if value is None:
+                        error(422, "empty_confirmation", "Enter a value before confirming a missing field")
+                same_value = value == prior["value"]
+                fields[name] = {
+                    **prior,
+                    "value": value,
+                    "status": "confirmed" if value is not None else "missing",
+                    "confidence": "high" if value is not None else "unknown",
+                    "reasons": ["Confirmed by workspace user"]
+                    if value is not None
+                    else ["Cleared by workspace user"],
+                    "revision": receipt.revision + 1,
+                    "evidence_ref": prior["evidence_ref"] if same_value else None,
+                    "source_kind": "human",
+                }
+                if not same_value and prior["value"] is not None:
+                    fields[name]["alternatives"] = list(
+                        dict.fromkeys([prior["value"], *prior["alternatives"]])
+                    )[:8]
+                changes[name] = {"before": prior["value"], "after": value}
+            metadata = dict(
+                receipt.result.get("metadata")
+                or {"document_kind": "unknown", "total_kind": "unknown", "line_items": []}
+            )
+            if fields.get("total", {}).get("status") == "confirmed" and receipt.result.get(
+                "metadata", {}
+            ).get("total_kind") in (None, "unknown", "total"):
+                metadata["total_kind"] = "total"
+            math = finance(fields, metadata)
+            receipt.fields = fields
+            receipt.result = {**receipt.result, **math, "metadata": metadata, "review": bool(math["flags"])}
+            receipt.revision += 1
+            session.add(
+                Audit(
+                    workspace_id=workspace.id,
+                    receipt_id=receipt.id,
+                    revision=receipt.revision,
+                    kind="human_edit",
+                    data=changes,
+                )
+            )
+            result = {"id": receipt.id, "revision": receipt.revision}
+        service.wake.set()
+        return result
+
+    @api.post("/api/receipts/{receipt_id}/retry", status_code=202)
+    def retry(receipt_id: str, authorization: Auth = None):
+        with db.session(write=True) as session:
+            workspace = owner(session, authorization, write=True)
+            receipt = scoped(session, Receipt, receipt_id, workspace)
+            job = session.scalar(
+                select(Job)
+                .where(Job.receipt_id == receipt.id, Job.workspace_id == workspace.id)
+                .with_for_update()
+            )
+            if job.state == "retryable" and job.attempt < JOB_ATTEMPTS:
+                if any(field.get("source_kind") == "human" for field in receipt.fields.values()):
+                    error(
+                        409,
+                        "human_revision",
+                        "This receipt has human corrections. Continue review in Studio.",
+                    )
+                job.state, job.progress, job.error = "queued", "queued", None
+            elif job.state not in ("queued", "processing"):
+                error(409, "retry_unavailable", "No retry is available for this receipt")
+            result = {"id": job.id, "state": job.state}
+        service.wake.set()
+        return result
+
+    @api.post("/api/receipts/{receipt_id}/duplicate-decision")
+    def decide_duplicate(receipt_id: str, body: DuplicateDecision, authorization: Auth = None):
+        with db.session(write=True) as session:
+            workspace, receipt, _ = checked_edit(session, authorization, receipt_id, body.revision)
+            duplicates = duplicate_candidates(rows_for(session, workspace.id))
+            candidate = next(
+                (row for row in duplicates[receipt.id] if row["receipt_id"] == body.candidate_id), None
+            )
+            if candidate is None:
+                error(404, "candidate_not_found", "Duplicate candidate is no longer available")
+            decisions = dict(receipt.decisions)
+            if body.action == "restore":
+                decisions.pop(body.candidate_id, None)
+            else:
+                decisions[body.candidate_id] = {"action": body.action, "signature": candidate["signature"]}
+            receipt.decisions = decisions
+            receipt.revision += 1
+            session.add(
+                Audit(
+                    workspace_id=workspace.id,
+                    receipt_id=receipt.id,
+                    revision=receipt.revision,
+                    kind="duplicate_decision",
+                    data=body.model_dump(),
+                )
+            )
+            return {"id": receipt.id, "revision": receipt.revision}
+
+    @api.get("/api/proofs/{proof_id}")
+    def proof(
+        proof_id: str,
+        fingerprint: Annotated[str | None, Query(max_length=64)] = None,
+        authorization: Auth = None,
+    ):
+        with db.session() as session:
+            workspace = owner(session, authorization)
+            snapshot = make_snapshot(session, workspace)
+            if proof_id not in (
+                "verified",
+                "provisional",
+                "unknown",
+                "fx_pending",
+                "excluded",
+                "possible_duplicate",
+                "processing",
+            ):
+                error(404, "proof_not_found", "This proof is unavailable")
+            rows = snapshot["rows"]
+            snapshot["usage"] = []
+            return {
+                **snapshot,
+                "rows": [],
+                "kind": proof_id,
+                "stale": bool(fingerprint and fingerprint != snapshot["fingerprint"]),
+                "included": [row for row in rows if row["inclusion"] == proof_id],
+                "other": [row for row in rows if row["inclusion"] != proof_id],
+                "method": "Original total × historical FX, rounded per receipt (half up), then summed",
+            }
+
+    @api.post("/api/workspaces/{workspace_id}/assistant/query")
+    def query(workspace_id: str, body: Question, authorization: Auth = None):
+        with db.session() as session:
+            workspace = owner(session, authorization, workspace_id)
+        plan = None
+        if not workspace.demo:
+            plan, _ = service.providers.generate(
+                workspace_id,
+                None,
+                QueryPlan,
+                f"{PLANNER}\nUser question: {body.question}",
+                [],
+                [],
+                "assistant",
+            )
+        interpretation = "provider" if plan is not None else "local"
+        plan = plan or local_plan(body.question)
+        with db.session() as session:
+            workspace = owner(session, authorization, workspace_id)
+            return answer(plan, make_snapshot(session, workspace), interpretation)
+
+    @api.get("/api/workspaces/{workspace_id}/export")
+    def export(
+        workspace_id: str, format: Annotated[str, Query(pattern="^csv$")] = "csv", authorization: Auth = None
+    ):
+        with db.session() as session:
+            workspace = owner(session, authorization, workspace_id)
+            snapshot = make_snapshot(session, workspace)
+        return Response(
+            render_csv(snapshot),
+            media_type="text/csv",
+            headers={
+                "Content-Disposition": 'attachment; filename="receiptor-ledger.csv"',
+                "X-Receipt-Fingerprint": snapshot["fingerprint"],
+            },
+        )
+
+    return api
+
+
+app = create_app()

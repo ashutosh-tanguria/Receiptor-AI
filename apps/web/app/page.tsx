@@ -1,0 +1,335 @@
+"use client";
+
+import {
+  ArrowDownToLine, ArrowRight, ArrowUpRight, ChartPie, ChevronDown, CircleHelp, FileSearch, FolderOpen, Inbox as InboxIcon,
+  LayoutList, Menu, MessageSquareText, Plus, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, Upload, X,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { ApiError, currencies, download, json, type Answer, type Inclusion, type Proof, type Ready, type Receipt, type Snapshot, type UploadResult, type Workspace } from "./domain";
+import { Inbox, Ledger, Overview, ProofDrawer, QueryForm, Reports } from "./ledger-ui";
+import { Studio } from "./studio";
+import { Brand, Dialog, Landing, Notice, Spinner } from "./ui";
+
+const SESSION = "receiptor-workspace-v1";
+const sections = [
+  {id: "overview", label: "Overview", icon: ChartPie, description: "Verified spending and receipts that need attention."},
+  {id: "inbox", label: "Inbox", icon: InboxIcon, description: "Upload originals and track each document through processing."},
+  {id: "studio", label: "Verification Studio", icon: FileSearch, description: "Compare extracted fields with their source and resolve open items."},
+  {id: "ledger", label: "Expense ledger", icon: LayoutList, description: "Review original claims and amounts in your reporting currency."},
+  {id: "assistant", label: "Assistant", icon: MessageSquareText, description: "Ask about spending and follow the answer back to receipts."},
+  {id: "reports", label: "Reports", icon: ArrowDownToLine, description: "Export the current expense snapshot."},
+] as const;
+type Section = typeof sections[number]["id"];
+const noopSubscribe = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+
+function readWorkspace() {
+  try { return JSON.parse(sessionStorage.getItem(SESSION) || "null") as Workspace | null; }
+  catch { return null; }
+}
+
+function saveWorkspace(workspace: Workspace | null) {
+  try {
+    if (workspace) sessionStorage.setItem(SESSION, JSON.stringify(workspace));
+    else sessionStorage.removeItem(SESSION);
+  } catch { /* The current workspace is still usable if storage is disabled. */ }
+}
+const readableError = (error: unknown) => error instanceof Error ? error.message : "The operation could not be completed.";
+
+function SettingsForm({workspace, busy, save, remove}: {
+  workspace: Workspace; busy: boolean; save: (value: Workspace) => void; remove: () => void;
+}) {
+  const [draft, setDraft] = useState(workspace);
+  function submit(e: FormEvent) { e.preventDefault(); save(draft); }
+  return <form className="stack settings" onSubmit={submit}>
+    <label>Workspace name<input value={draft.name} onChange={e => setDraft({...draft, name: e.target.value})} maxLength={60} required/></label>
+    <label>Reporting currency<input list="currencies" value={draft.reporting_currency} required minLength={3} maxLength={3}
+      onChange={e => setDraft({...draft, reporting_currency: e.target.value.toUpperCase()})}/>
+      <datalist id="currencies">{currencies.map(currency => <option key={currency} value={currency}/>)}</datalist></label>
+    <div className="compact-grid">
+      <label>Period start<input type="date" value={draft.period_start ?? ""} onChange={e => setDraft({...draft, period_start: e.target.value || null})}/></label>
+      <label>Period end<input type="date" value={draft.period_end ?? ""} onChange={e => setDraft({...draft, period_end: e.target.value || null})}/></label>
+    </div>
+    <button className="button primary" disabled={busy}>Save preferences</button>
+    <div className="setting-danger"><p>Guest access stays in this browser tab. Workspaces are scheduled for deletion after 10 days.</p>
+      <button className="button secondary danger-text" type="button" disabled={busy} onClick={remove}><Trash2 size={16}/> Delete workspace</button></div>
+  </form>;
+}
+
+function Conversation({send, history, busy, open}: {
+  send: (question: string) => void; history: {question: string; answer: Answer}[]; busy: boolean; open: (id: string) => void;
+}) {
+  return <section className="panel conversation">
+    <div className="panel-head"><div className="file-heading"><span className="tool-icon"><MessageSquareText size={18}/></span>
+      <div><h2>Spending assistant</h2><p>Answers use the current ledger snapshot.</p></div></div></div>
+    <div className="messages" aria-live="polite">
+      {!history.length && <div className="assistant-empty"><h3>What would you like to check?</h3><p>Start with a category, verified total, or receipts that need review.</p>
+        <div className="suggestions">{["How much did I spend on food?", "How much did I spend on travel?", "Show receipts that need review", "Show historical FX"].map(question =>
+          <button className="button secondary small" disabled={busy} key={question} onClick={() => send(question)}>{question} <ArrowUpRight size={13}/></button>)}</div></div>}
+      {history.map(({question, answer}, index) => <article key={index} className="chat-turn">
+        <p className="chat-question">{question}</p>
+        <div className="chat-answer"><p>{answer.answer}</p>
+          {!!answer.citations.length && <div className="citation-grid">{answer.citations.map(cite => <button key={cite.id} className="citation" onClick={() => open(cite.id)}>
+            <span>{cite.merchant}</span><small>{cite.date || "Date unknown"}{cite.rate_date ? ` · FX ${cite.rate} on ${cite.rate_date}` : ""}</small><ArrowUpRight size={14}/></button>)}</div>}
+          <small className="answer-meta">{answer.interpretation === "provider" ? "AI-interpreted question" : "Local query interpreter"} · Snapshot {answer.fingerprint.slice(0,12)}</small>
+        </div>
+      </article>)}
+      {busy && <Spinner label="Checking the ledger…"/>}
+    </div>
+    <QueryForm send={send} busy={busy}/>
+  </section>;
+}
+
+function App() {
+  const [work, setWork] = useState<Workspace | null>(readWorkspace);
+  const [section, setSection] = useState<Section>("overview");
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [backend, setBackend] = useState<Ready | null>(null);
+  const [notice, setNotice] = useState("");
+  const [success, setSuccess] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [outcomes, setOutcomes] = useState<UploadResult[]>([]);
+  const [proof, setProof] = useState<{kind: Inclusion; data: Proof | null; error: string} | null>(null);
+  const [modal, setModal] = useState<"settings" | "delete" | "new" | null>(null);
+  const [menu, setMenu] = useState(false);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptError, setReceiptError] = useState("");
+  const [category, setCategory] = useState("");
+  const [history, setHistory] = useState<{question:string; answer:Answer}[]>([]);
+  const activeReceipt = useRef("");
+  const refreshSequence = useRef(0);
+  const sessionGeneration = useRef(0);
+  const current = sections.find(item => item.id === section) ?? sections[0];
+
+  const refresh = useCallback(async (workspace: Workspace) => {
+    const sequence = ++refreshSequence.current;
+    const generation = sessionGeneration.current;
+    try {
+      const data = await json<Snapshot>(`/api/workspaces/${workspace.id}/analytics`, workspace.token);
+      if (generation !== sessionGeneration.current || sequence !== refreshSequence.current) return;
+      setSnapshot(data);
+    } catch (err) {
+      if (generation !== sessionGeneration.current || sequence !== refreshSequence.current) return;
+      if (err instanceof ApiError && err.status === 401) {
+        setWork(null); setSnapshot(null); saveWorkspace(null);
+      }
+      setNotice(readableError(err));
+    }
+  }, []);
+
+  const workId = work?.id;
+  const token = work?.token;
+  useEffect(() => {
+    if (!workId || !token) return;
+    let mounted = true;
+    const stored = {id: workId, token} as Workspace;
+    const timer = window.setTimeout(() => {
+      void refresh(stored);
+      void json<Ready>("/ready").then(data => { if (mounted) setBackend(data); }).catch(() => {});
+      void json<Omit<Workspace, "token">>(`/api/workspaces/${workId}`, token).then(data => {
+        if (mounted) { const next = {...data, token}; setWork(next); saveWorkspace(next); }
+      }).catch(() => {});
+    }, 0);
+    const interval = window.setInterval(() => { if (!document.hidden) void refresh(stored); }, 4600);
+    return () => { mounted = false; window.clearTimeout(timer); window.clearInterval(interval); };
+  }, [workId, token, refresh]);
+
+  async function start(demo: boolean) {
+    setLoading(true); setNotice(""); setSuccess("");
+    try {
+      const next = await json<Workspace>("/api/workspaces", undefined, {
+        method: "POST", body: JSON.stringify({name: demo ? "Chaos Pack" : "My workspace", demo}),
+      });
+      sessionGeneration.current++; activeReceipt.current = ""; setWork(next); saveWorkspace(next);
+      setSnapshot(null); setSection("overview"); setModal(null); setOutcomes([]); setReceipt(null);
+      setHistory([]); setCategory(""); setProof(null);
+    } catch (err) { setNotice(readableError(err)); }
+    finally { setLoading(false); }
+  }
+  function go(next: Section) {
+    setSection(next); setMenu(false); setNotice(""); setSuccess("");
+    if (next === "studio" && !receipt && snapshot?.rows.length) {
+      const row = snapshot.rows.find(item => item.inclusion !== "verified") ?? snapshot.rows[0];
+      void loadReceipt(row.id, false);
+    }
+  }
+  async function loadReceipt(id: string, navigate = true) {
+    if (!work || !id) return;
+    activeReceipt.current = id; setProof(null);
+    if (navigate) { setSection("studio"); setMenu(false); }
+    if (receipt?.id !== id) setReceipt(null);
+    setReceiptLoading(true); setReceiptError("");
+    try {
+      const data = await json<Receipt>(`/api/receipts/${id}`, work.token);
+      if (activeReceipt.current === id) setReceipt(data);
+    } catch (err) { if (activeReceipt.current === id) setReceiptError(readableError(err)); }
+    finally { if (activeReceipt.current === id) setReceiptLoading(false); }
+  }
+  useEffect(() => {
+    if (!receipt || !snapshot || !token || section !== "studio") return;
+    const latest = snapshot.rows.find(row => row.id === receipt.id);
+    if (!latest || latest.revision === receipt.revision && latest.job.state === receipt.job.state &&
+        latest.fx?.id === receipt.fx?.id) return;
+    let live = true;
+    const id = receipt.id;
+    json<Receipt>(`/api/receipts/${id}`, token).then(data => {
+      if (live && activeReceipt.current === id) setReceipt(data);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [receipt, snapshot, token, section]);
+
+  async function upload(files: File[]) {
+    if (!work || !files.length || busy) return;
+    setNotice(""); setSuccess(""); setBusy(true); setOutcomes([]);
+    const data = new FormData();
+    const tooMany = files.slice(10);
+    files.slice(0,10).forEach(file => data.append("files", file));
+    try {
+      const result = await json<{files:UploadResult[]}>(`/api/workspaces/${work.id}/documents`, work.token,
+        {method:"POST", body:data, headers:{"Idempotency-Key": crypto.randomUUID()}});
+      setOutcomes([...result.files, ...tooMany.map(file => ({name:file.name,error:"Choose up to 10 files at a time"}))]);
+      const accepted = result.files.filter(file => file.receipt_id).length;
+      if (accepted) setSuccess(`${accepted} ${accepted === 1 ? "receipt queued" : "receipts queued"}.`);
+      await refresh(work);
+    } catch (err) { setNotice(readableError(err)); }
+    finally { setBusy(false); }
+  }
+
+  async function mutate(action: () => Promise<unknown>, message?: string) {
+    if (!work) return false;
+    setBusy(true); setNotice(""); setSuccess("");
+    try {
+      await action();
+      if (message) setSuccess(message);
+      return true;
+    } catch (err) { setNotice(readableError(err)); return false; }
+    finally { setBusy(false); }
+  }
+  function saveReceipt(target: Receipt, changes: Record<string,string|null>, confirmations: string[]) {
+    return mutate(async () => {
+      await json(`/api/receipts/${target.id}`, work?.token, {
+        method:"PATCH",body:JSON.stringify({revision:target.revision, changes, confirmations}),
+      });
+      if (work) await Promise.all([loadReceipt(target.id, false), refresh(work)]);
+    }, "Corrections saved.");
+  }
+  function decide(target: Receipt, candidate: string, action: string) {
+    void mutate(async () => {
+      await json(`/api/receipts/${target.id}/duplicate-decision`, work?.token, {
+        method:"POST",body:JSON.stringify({revision:target.revision, candidate_id:candidate, action}),
+      });
+      if (work) await Promise.all([loadReceipt(target.id, false), refresh(work)]);
+    }, "Duplicate decision saved.");
+  }
+  function retry(target: string) {
+    void mutate(async () => {
+      await json(`/api/receipts/${target}/retry`, work?.token, {method:"POST"});
+      if (work) await Promise.all([loadReceipt(target, false), refresh(work)]);
+    }, "Receipt requeued.");
+  }
+  async function showProof(kind: Inclusion) {
+    if (!work || !snapshot) return;
+    setProof({kind, data:null, error:""});
+    try {
+      const data = await json<Proof>(`/api/proofs/${kind}?fingerprint=${snapshot.fingerprint}`, work.token);
+      setProof(value => value?.kind === kind ? {kind, data, error:""} : value);
+    } catch (err) {
+      setProof(value => value?.kind === kind ? {kind, data:null, error:readableError(err)} : value);
+    }
+  }
+  function send(question: string) {
+    if (!work || busy) return;
+    void mutate(async () => {
+      const answer = await json<Answer>(`/api/workspaces/${work.id}/assistant/query`, work.token,
+        {method:"POST",body:JSON.stringify({question})});
+      setHistory(current => [...current,{question,answer}]);
+    });
+  }
+  function savePreferences(draft: Workspace) {
+    if (!work) return;
+    void mutate(async () => {
+      const {name, reporting_currency, period_start, period_end, revision, demo} = draft;
+      const next = await json<Omit<Workspace,"token">>(`/api/workspaces/${work.id}`, work.token,
+        {method:"PATCH",body:JSON.stringify({name, reporting_currency, period_start, period_end, revision, demo})});
+      const joined = {...next,token:work.token};
+      setWork(joined); saveWorkspace(joined); setModal(null); await refresh(joined);
+    }, "Workspace preferences saved.");
+  }
+  function deleteWorkspace() {
+    if (!work) return;
+    void mutate(async () => {
+      await json(`/api/workspaces/${work.id}`, work.token, {method:"DELETE"});
+      sessionGeneration.current++; activeReceipt.current = "";
+      setWork(null); setModal(null); setSnapshot(null); setHistory([]); setReceipt(null); setProof(null); saveWorkspace(null);
+    });
+  }
+
+  if (!work) return <Landing onStart={demo => void start(demo)} waiting={loading} error={notice}/>;
+  const mode = work.demo ? "Synthetic demo · OCR" : backend?.ai_configured ? "AI routes configured" : backend ? "Local OCR" : "Connecting";
+  const pending = snapshot?.counts.processing ?? 0;
+  const open = (id: string) => void loadReceipt(id);
+  const refreshPage = () => {setNotice(""); void refresh(work); if (receipt && section === "studio") void loadReceipt(receipt.id,false);};
+  return <div className="app-shell">
+    {menu && <button className="nav-overlay" aria-label="Close workspace navigation" onClick={() => setMenu(false)}/>}
+    <aside className={`sidebar ${menu ? "sidebar-open" : ""}`} aria-label="Workspace navigation">
+      <div className="sidebar-brand"><Brand/><button className="icon-button mobile-only" aria-label="Close menu" onClick={() => setMenu(false)}><X size={18}/></button></div>
+      <button className="workspace-switch" onClick={() => setModal("settings")}><span className="workspace-icon"><FolderOpen size={17}/></span>
+        <span><strong>{work.name}</strong><small>{work.demo ? "Synthetic workspace" : "Guest workspace"}</small></span><ChevronDown size={14}/></button>
+      <nav className="nav-items">{sections.map(({id,label,icon:Icon}) => <button key={id} onClick={() => go(id)}
+        aria-current={section === id ? "page" : undefined} className={section === id ? "nav-current" : ""}>
+        <Icon size={17} strokeWidth={1.8}/><span>{label}</span>{id === "inbox" && pending > 0 && <small>{pending}</small>}</button>)}</nav>
+      <div className="sidebar-bottom">
+        <button onClick={() => {setMenu(false);setModal("settings");}}><SettingsIcon size={17}/> Settings</button>
+        <button onClick={() => {setMenu(false);setModal("new");}}><Plus size={17}/> {work.demo ? "Start your own workspace" : "Open another workspace"}</button>
+        <div className="sidebar-mode"><span className="signal-dot"/>{mode}</div>
+      </div>
+    </aside>
+    <main className="app-main">
+      <header className="app-top"><div><button className="icon-button mobile-only" aria-label="Open menu" onClick={() => setMenu(true)}><Menu size={21}/></button>
+        <span className="crumb"><span>Workspace</span><ChevronDown size={13}/><strong>{current.label}</strong></span></div>
+        <div className="top-actions"><button className="button secondary small currency-button" onClick={() => setModal("settings")}>{work.reporting_currency} <ChevronDown size={13}/></button>
+          <button className="icon-button" aria-label="Refresh workspace" onClick={refreshPage}><RefreshCw size={17}/></button></div>
+      </header>
+      <div className="app-content">
+        <div className="page-head"><div><h1>{section === "overview" ? "Spending overview" : current.label}</h1><p>{current.description}</p></div>
+          {section === "overview" && (work.demo ? <button className="button secondary" onClick={() => go("inbox")}>View inbox <ArrowRight size={16}/></button> :
+            <button className="button primary" onClick={() => go("inbox")}><Upload size={16}/> Upload receipts</button>)}</div>
+        {notice && <Notice>{notice} <button className="text-button" onClick={refreshPage}>Refresh workspace</button></Notice>}
+        {success && <Notice tone="success">{success}</Notice>}
+        {pending > 0 && <div className="live-strip"><Spinner label={`${pending} ${pending === 1 ? "receipt" : "receipts"} processing`}/></div>}
+        {!snapshot ? <Spinner label="Connecting to the receipt service…"/> :
+          section === "overview" ? <Overview snapshot={snapshot} proof={id => void showProof(id)} filter={value => {setCategory(value);go("ledger");}} open={open} goInbox={() => go("inbox")}/> :
+          section === "inbox" ? <Inbox rows={snapshot.rows} upload={files => void upload(files)} busy={busy} demo={work.demo} outcomes={outcomes} open={open}/> :
+          section === "studio" ? <Studio receipt={receipt} rows={snapshot.rows} loading={receiptLoading} error={receiptError} token={work.token}
+            open={open} save={saveReceipt} retry={retry} decide={decide} busy={busy}/> :
+          section === "ledger" ? <Ledger snapshot={snapshot} open={open} category={category} setCategory={setCategory} goUpload={() => go("inbox")}/> :
+          section === "assistant" ? <Conversation history={history} busy={busy} send={send} open={open}/> :
+          <Reports snapshot={snapshot} proof={id => void showProof(id)} busy={busy} exportFile={() => void mutate(() =>
+            download(`/api/workspaces/${work.id}/export?format=csv`,work.token,"receiptor-ledger.csv"), "CSV downloaded.")}/>}
+        <div className="app-foot"><span><ShieldCheck size={14}/> Private guest workspace</span><span>Reference FX for expense reporting</span></div>
+      </div>
+    </main>
+    {proof && <ProofDrawer kind={proof.kind} data={proof.data} error={proof.error} close={() => setProof(null)} open={open}/>}
+    {modal === "settings" && <Dialog title="Workspace settings" onClose={() => setModal(null)}>
+      {notice && <Notice>{notice}</Notice>}<SettingsForm workspace={work} busy={busy} save={savePreferences} remove={() => setModal("delete")}/>
+    </Dialog>}
+    {modal === "delete" && <Dialog title="Delete workspace?" onClose={() => setModal(null)}>
+      <div className="stack"><p>Access will be revoked immediately and the service will remove the receipts and reports from this workspace.</p>
+        {notice && <Notice>{notice}</Notice>}<div className="inline-actions"><button className="button secondary" onClick={() => setModal("settings")}>Cancel</button>
+        <button className="button destructive" disabled={busy} onClick={deleteWorkspace}>Delete workspace</button></div></div>
+    </Dialog>}
+    {modal === "new" && <Dialog title="Open a different workspace" onClose={() => setModal(null)}>
+      <div className="stack"><p><CircleHelp size={16} className="inline-icon"/> This tab stores one guest access token. Opening another workspace replaces it.</p>
+      {notice && <Notice>{notice}</Notice>}<div className="inline-actions"><button className="button primary" onClick={() => void start(false)} disabled={loading}>Start workspace</button>
+        {!work.demo && <button className="button secondary" onClick={() => void start(true)} disabled={loading}>Try the Chaos Pack</button>}</div></div>
+    </Dialog>}
+  </div>;
+}
+
+export default function Home() {
+  const ready = useSyncExternalStore(noopSubscribe, clientReady, serverReady);
+  return ready ? <App/> : <Landing onStart={() => {}} waiting={false} error=""/>;
+}

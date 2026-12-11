@@ -1,0 +1,350 @@
+import re
+import unicodedata
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal
+
+from .schema import CATEGORIES, CORE, FIELDS, Claim, Extraction, exponent, normalize, number
+
+AMOUNT = re.compile(
+    r"(?<![\w\d.,])(?:[-−]\s*)?(?:\d{1,3}(?:[., \u202f\xa0]\d{3})+|\d+)(?:[.,]\d{1,3})?(?![\d.,])"
+)
+LABELS = {
+    "total": r"^(?:(?:grand|invoice|refund|order|receipt|receipt\s+grand|amount)\s+total|"
+    r"total(?:\s+(?:ttc|general|général))?)(?=\s|[:=₹€£$]|$)|^税込\s*合計|^合計|^कुल",
+    "subtotal": r"^(?:sub[ -]?total|sous[ -]?total)(?=\s|:|$)",
+    "tax": r"^(?:(?:total\s+)?(?:tax|gst|vat|tva|sales tax)|iva)(?=\s|:|$)",
+    "discount": r"^(?:discount|remise)(?=\s|:|$)",
+    "tip": r"^(?:tip|gratuity)(?=\s|:|$)",
+    "service_charge": r"^service\s+(?:charge|fee)(?=\s|:|$)",
+    "shipping": r"^(?:shipping|delivery fee)(?=\s|:|$)",
+    "rounding": r"^(?:round(?:ing)?(?: adjustment| off)?)(?=\s|:|$)",
+}
+DATE_LABEL = r"^(?:date(?:\s+(?:of purchase|d'achat))?|invoice date|日\s*付|तारीख)(?=\s|:|\d|$)"
+INVOICE = (
+    r"^(?:invoice(?:\s+(?:number|no\.?|#))?|facture|credit note|領\s*収\s*書)\s*[:#]?\s*([\w-]*\d[\w-]*)"
+)
+MONEY_FIELDS = tuple(LABELS)
+RISKY_TOTAL = r"\b(?:savings|discount|paid|balance|due|cashback|vat|gst|tax|before|change|items|quantity)\b"
+SYMBOLS = {"₹": "INR", "€": "EUR", "£": "GBP"}
+CATEGORY_HINTS = {
+    "food": r"cafe|café|restaurant|pizza|bakery|bistro|coffee|lunch|diner|burger|canteen|grocery",
+    "travel": r"\brail\b|transit|taxi|airline|parking|metro|bus ticket|train ticket|fuel",
+    "accommodation": r"hotel|hôtel|lodg|guesthouse|resort|hostel",
+    "shopping": r"shop\b|outfitters|market|clothing|文\s*具\s*店|retail",
+    "subscriptions": r"subscription|software|monthly plan|membership",
+    "office": r"stationery|office supplies|printing",
+}
+ITEM = re.compile(r"^(.{1,100}?)\s*[x×]\s*([\d.,]+)\s*@\s*([\d.,]+)\s*=\s*([\d.,]+)\s*$", re.IGNORECASE)
+
+
+def simplify(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def parse_amount(token: str) -> str | None:
+    value = re.sub(r"\s", "", token.replace("−", "-"))
+    if "," in value and "." in value:
+        separator = "," if value.rfind(",") > value.rfind(".") else "."
+        value = value.replace("." if separator == "," else ",", "").replace(separator, ".")
+    elif "," in value or "." in value:
+        separator = "," if "," in value else "."
+        parts = value.split(separator)
+        if len(parts) > 2:
+            if not all(len(part) == 3 for part in parts[1:]):
+                return None
+            value = "".join(parts)
+        elif len(parts[-1]) == 3:
+            # An unlabeled single thousands/decimal separator can represent either value.
+            return None
+        else:
+            value = value.replace(",", ".")
+    val = number(value)
+    return format(val, "f") if val is not None else None
+
+
+def source_date(text: str) -> str | None:
+    for rx in (
+        r"(?<!\d)(\d{4})[-/.年]\s*(\d{1,2})[-/.月]\s*(\d{1,2})(?!\d)",
+        r"(?<!\d)(\d{1,2})[./-](\d{1,2})[./-](\d{4})(?!\d)",
+    ):
+        matches = re.search(rx, text)
+        if not matches:
+            continue
+        a, b, c = map(int, matches.groups())
+        if len(matches[1]) == 4:
+            year, month, day = a, b, c
+        elif a > 12 or b > 12 or a == b:
+            year, month, day = c, min(a, b), max(a, b)
+        else:
+            return None
+        try:
+            return date(year, month, day).isoformat()
+        except ValueError:
+            return None
+    for match in re.finditer(r"\b(?:(\d{1,2})\s+([a-zéû.]+)|([a-zéû.]+)\s+(\d{1,2})),?\s+(\d{4})\b", text):
+        m = (match[2] or match[3]).rstrip(".")
+        months = (
+            "jan/ janvier",
+            "feb/fév/février",
+            "mar/mars",
+            "apr/avr/avril",
+            "may/mai",
+            "jun/juin",
+            "jul/juil/juillet",
+            "aug/août",
+            "sep/sept/septembre",
+            "oct/octobre",
+            "nov/novembre",
+            "dec/déc/décembre",
+        )
+        idx = next(
+            (
+                i
+                for i, names in enumerate(months, 1)
+                if m[:3] in names.replace(" ", "").split("/") or m in names.split("/")
+            ),
+            None,
+        )
+        if idx:
+            try:
+                return date(int(match[5]), idx, int(match[1] or match[4])).isoformat()
+            except ValueError:
+                return None
+    return None
+
+
+def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
+    found = defaultdict(list)
+    for line in lines:
+        text = simplify(line["text"])
+        if not text:
+            continue
+        for field, label in LABELS.items():
+            start = re.search(label, text)
+            if not start or field == "total" and re.search(RISKY_TOTAL, text[start.end() :]):
+                continue
+            residual = text[start.end() :]
+            # Percentages identify tax rates, not tax amounts.
+            residual = re.sub(r"\(?\s*\d+(?:[.,]\d+)?\s*%\s*\)?", " ", residual)
+            tokens = AMOUNT.findall(residual)
+            if len(tokens) == 1 and (value := parse_amount(tokens[0])) is not None:
+                found[field].append((value, line))
+        if re.search(DATE_LABEL, text) and (parsed_date := source_date(text)):
+            found["date"].append((parsed_date, line))
+        document_currency = re.search(r"^(?:currency|devise|通\s*貨|मुद्रा)\s*[:=]?\s*(.*)", text)
+        if document_currency or re.search(LABELS["total"], text):
+            scope = document_currency[1] if document_currency else text
+            currencies = {
+                word
+                for word in re.findall(r"\b[A-Z]{3}\b", scope.upper())
+                if exponent(word) is not None and word != "ALL"
+            }
+            currencies.update(code for sign, code in SYMBOLS.items() if sign in scope)
+            if len(currencies) == 1:
+                found["currency"].append((currencies.pop(), line))
+        invoice = re.search(INVOICE, line["text"], re.IGNORECASE)
+        if invoice:
+            found["invoice_number"].append((invoice[1], line))
+    return found
+
+
+def good_line(line: dict) -> bool:
+    return line["kind"] == "pdf_text" or line.get("score", 0) >= 65
+
+
+def context_quote(quote: str, line: str) -> bool:
+    return (
+        not quote
+        or simplify(quote) in simplify(line)
+        or simplify(quote).replace(" ", "") in simplify(line).replace(" ", "")
+    )
+
+
+def same(name: str, first: str, second: str) -> bool:
+    if name in MONEY_FIELDS:
+        return Decimal(first) == Decimal(second)
+    return (
+        simplify(first).replace(" ", "") == simplify(second).replace(" ", "")
+        if name == "merchant"
+        else (simplify(first) == simplify(second))
+    )
+
+
+def field_status(value=None, confidence="unknown", status="missing", reason="", **data) -> dict:
+    return {
+        "value": value,
+        "confidence": confidence,
+        "status": status,
+        "reasons": [reason] if reason else [],
+        "raw_text": None,
+        "quote": None,
+        "page": None,
+        "source_kind": None,
+        "evidence_ref": None,
+        "alternatives": [],
+        "revision": 0,
+        **data,
+    }
+
+
+def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> dict:
+    candidates = critical_candidates(lines)
+    fields = {}
+    for name in FIELDS:
+        field = getattr(extraction, name)
+        value = normalize(name, field.value) if field else None
+        if value is None:
+            fields[name] = field_status(reason="No unambiguous source value")
+            continue
+        meta = {
+            "raw_text": field.raw_text or field.quote,
+            "quote": field.quote,
+            "page": field.page,
+            "source_kind": provider,
+        }
+        if name == "category":
+            fields[name] = field_status(value, "medium", "inferred", "Inferred expense category", **meta)
+            continue
+        options = candidates.get(name, [])
+        if name == "merchant":
+            options = [
+                (line["text"], line)
+                for line in lines
+                if line["page"] == field.page and same(name, value, line["text"])
+            ]
+        correct = [
+            line
+            for candidate, line in options
+            if same(name, value, candidate)
+            and line["page"] == field.page
+            and context_quote(field.quote, line["text"])
+        ]
+        conflict = [
+            candidate for candidate, line in options if good_line(line) and not same(name, value, candidate)
+        ]
+        if conflict:
+            fields[name] = field_status(
+                None,
+                "low",
+                "conflict",
+                "Source and proposed value disagree or multiple readings exist",
+                **meta,
+                alternatives=list(dict.fromkeys([value, *conflict]))[:8],
+            )
+        elif correct:
+            source = next((line for line in correct if line["kind"] == "ocr" and good_line(line)), correct[0])
+            confidence = "high" if good_line(source) else "medium"
+            fields[name] = field_status(
+                value,
+                confidence,
+                "supported" if confidence == "high" else "weak",
+                "Matched a labeled source value" if confidence == "high" else "OCR legibility needs review",
+                **{
+                    **meta,
+                    "quote": source["text"],
+                    "source_kind": source["kind"],
+                    "evidence_ref": source["id"],
+                },
+            )
+        else:
+            # A model-only proposal remains visible as an alternative, never as an admitted printed claim.
+            fields[name] = field_status(
+                None,
+                "low",
+                "unsupported",
+                "No matching labeled source evidence",
+                **meta,
+                alternatives=[value],
+            )
+    return fields
+
+
+def local_extract(lines: list[dict]) -> Extraction:
+    candidates = critical_candidates(lines)
+    claims = {}
+    for field, options in candidates.items():
+        selected = next(((value, line) for value, line in options if good_line(line)), options[0])
+        value, line = selected
+        claims[field] = Claim(value=value, quote=line["text"][:300], raw_text=value, page=line["page"])
+    first_page = [line for line in lines if line["page"] == 1]
+    first_page.sort(key=lambda line: line["kind"] != "pdf_text")
+    for line in first_page[:12]:
+        text = simplify(line["text"])
+        if (
+            not re.search(r"receipt|synthetic|invoice|facture|tax invoice|credit note|total|sample\s*-", text)
+            and not re.search(DATE_LABEL, text)
+            and not re.search(r"[:=]|\d{2,}", text)
+            and re.search(r"[^\W\d_]", text)
+            and len(text) >= 4
+        ):
+            raw = line["text"][:180]
+            merchant = re.sub(r"(?<=[一-龯ぁ-んァ-ン])\s+(?=[一-龯ぁ-んァ-ン])", "", raw)
+            claims["merchant"] = Claim(value=merchant, quote=raw, raw_text=raw, page=1)
+            break
+    text = " ".join(simplify(line["text"]) for line in lines if good_line(line))
+    if not text:
+        return Extraction()
+    merchant_text = claims["merchant"].value if "merchant" in claims else ""
+    cat = next(
+        (
+            category
+            for category in CATEGORIES
+            if category in CATEGORY_HINTS and re.search(CATEGORY_HINTS[category], simplify(merchant_text))
+        ),
+        None,
+    )
+    if cat:
+        claims["category"] = Claim(value=cat)
+    refund = any(
+        re.search(r"^refund\s+total|^credit\s+note", simplify(line["text"])) and good_line(line)
+        for line in lines
+    )
+    payment = any(
+        re.search(
+            r"^payment (?:successful|failed|pending|history)|^transaction history", simplify(line["text"])
+        )
+        and good_line(line)
+        for line in lines
+    )
+    kind = "payment" if payment else "refund" if refund else "receipt" if claims else "unknown"
+    tax_lines = " ".join(simplify(line["text"]) for _, line in candidates.get("tax", []))
+    inclusive = ("inclusive" in tax_lines or "税込" in text) and "exclusive" not in tax_lines
+    exclusive = ("sous-total ht" in text and "total ttc" in text) or "tax exclusive" in tax_lines
+    tax_inclusion = "inclusive" if inclusive else "exclusive" if exclusive else "unknown"
+    seen = set()
+    items = []
+    for line in lines:
+        match = ITEM.fullmatch(line["text"].strip())
+        if not match or not good_line(line):
+            continue
+        description, quantity, price, amount = match.groups()
+        amount = parse_amount(amount)
+        if amount is None or (line["page"], simplify(description)) in seen:
+            continue
+        seen.add((line["page"], simplify(description)))
+        items.append(
+            {
+                "description": description,
+                "quantity": parse_amount(quantity),
+                "unit_price": parse_amount(price),
+                "amount": amount,
+                "quote": line["text"][:300],
+                "page": line["page"],
+            }
+        )
+    return Extraction.model_validate(
+        {
+            **claims,
+            "document_kind": kind,
+            "total_kind": "total" if "total" in claims else "unknown",
+            "tax_inclusion": tax_inclusion,
+            "line_items": items[:60],
+            "line_basis": "gross" if inclusive else "unknown",
+            "breakdown_complete": "subtotal" in claims and "tax" in claims,
+        }
+    )
+
+
+def unresolved(fields: dict) -> list[str]:
+    return [name for name in CORE if fields[name]["status"] not in ("supported", "inferred", "confirmed")]

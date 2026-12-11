@@ -1,0 +1,31 @@
+from sqlalchemy import text
+
+from .config import Settings
+
+
+def apply(engine):
+    from .db import Base
+
+    with engine.begin() as connection:
+        if engine.dialect.name == "postgresql":
+            connection.execute(text("SELECT pg_advisory_xact_lock(611492763)"))
+        else:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        connection.exec_driver_sql(
+            "CREATE TABLE IF NOT EXISTS receiptor_schema_versions (version INTEGER PRIMARY KEY)"
+        )
+        versions = set(connection.execute(text("SELECT version FROM receiptor_schema_versions")).scalars())
+        if 1 not in versions:
+            Base.metadata.create_all(connection)
+            if engine.dialect.name == "postgresql":
+                for table in (*Base.metadata.sorted_tables,):
+                    connection.exec_driver_sql(f'ALTER TABLE "{table.name}" ENABLE ROW LEVEL SECURITY')
+                    connection.exec_driver_sql(f'REVOKE ALL ON TABLE "{table.name}" FROM PUBLIC')
+                connection.exec_driver_sql("ALTER TABLE receiptor_schema_versions ENABLE ROW LEVEL SECURITY")
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (1)"))
+
+
+if __name__ == "__main__":
+    from .db import Database
+
+    Database(Settings()).migrate()
