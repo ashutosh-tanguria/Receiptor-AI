@@ -1,8 +1,10 @@
 import itertools
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 
 from .config import Settings
 from .documents import Page, evidence, prepare
@@ -25,15 +27,19 @@ STAGES = (
 )
 
 
-class State(TypedDict, total=False):
+@dataclass
+class DocumentRuntime:
     raw: bytes
+    pages: list[Page] = field(default_factory=list)
+
+
+class State(TypedDict, total=False):
     mime: str
     workspace: str
     receipt: str
     demo: bool
-    pages: list[Page]
     lines: list[dict]
-    extracted: Extraction
+    extracted: dict
     fields: dict
     metadata: dict
     result: dict
@@ -47,15 +53,16 @@ class State(TypedDict, total=False):
 def build_graph(
     settings: Settings, providers: ProviderPool, progress: Callable[[str], None], fx: Callable[[dict], None]
 ):
-    def prepare_node(state: State):
+    def prepare_node(state: State, runtime: Runtime[DocumentRuntime]):
         progress("prepare")
-        return {"pages": prepare(state["raw"], state["mime"])}
+        runtime.context.pages = prepare(runtime.context.raw, state["mime"])
+        return {}
 
-    def ocr_node(state: State):
+    def ocr_node(_, runtime: Runtime[DocumentRuntime]):
         progress("ocr_evidence")
-        return {"lines": evidence(settings, state["pages"])}
+        return {"lines": evidence(settings, runtime.context.pages)}
 
-    def extract_node(state: State):
+    def extract_node(state: State, runtime: Runtime[DocumentRuntime]):
         progress("extract")
         extracted = error = None
         if not state.get("demo") and providers.routes():
@@ -64,25 +71,29 @@ def build_graph(
                 state["receipt"],
                 Extraction,
                 EXTRACT,
-                state["pages"],
+                runtime.context.pages,
                 state["lines"],
                 "extract",
             )
         if extracted:
-            return {"extracted": extracted, "source": "model", "provider_error": None}
+            return {"extracted": extracted.model_dump(mode="json"), "source": "model", "provider_error": None}
         if settings.public_mode and not state.get("demo") and not error:
             error = "provider_not_configured"
-        return {"extracted": local_extract(state["lines"]), "source": "ocr", "provider_error": error}
+        return {
+            "extracted": local_extract(state["lines"]).model_dump(mode="json"),
+            "source": "ocr",
+            "provider_error": error,
+        }
 
     def match_node(state: State):
         progress("match_evidence")
-        fields = match_fields(state["extracted"], state["lines"], state["source"])
+        fields = match_fields(Extraction.model_validate(state["extracted"]), state["lines"], state["source"])
         return {"fields": fields}
 
     def validate_node(state: State):
         progress("validate")
         fields = state["fields"]
-        metadata = supported_metadata(state["extracted"], fields, state["lines"])
+        metadata = supported_metadata(Extraction.model_validate(state["extracted"]), fields, state["lines"])
         result = finance(fields, metadata)
         uncertain = unresolved(fields)
         if fields["tax"]["status"] in ("unsupported", "conflict", "weak"):
@@ -104,22 +115,31 @@ def build_graph(
             return "targeted_verify"
         return "review" if state["result"]["flags"] else "historical_fx"
 
-    def verify_node(state: State):
+    def verify_node(state: State, runtime: Runtime[DocumentRuntime]):
         progress("targeted_verify")
         names = state["uncertain"] or ["merchant", "date", "currency", "total", "tax"]
+        page_refs = {state["fields"][name]["page"] for name in names}
+        candidates = [page for page in runtime.context.pages if page.index in page_refs]
+        pages = candidates if None not in page_refs and candidates else runtime.context.pages
+        sent = {page.index for page in pages}
+        lines = [line for line in state["lines"] if line["page"] in sent]
         reread, _ = providers.generate(
             state["workspace"],
             state["receipt"],
             Verification,
-            VERIFY + "\nRequested fields: " + ", ".join(names),
-            state["pages"],
-            state["lines"],
+            VERIFY
+            + "\nRequested fields: "
+            + ", ".join(names)
+            + "\nOriginal page numbers, in input order: "
+            + ", ".join(str(page.index) for page in pages),
+            pages,
+            lines,
             "verify",
         )
         if not reread:
             return {"verified_call": True}
         patch = {name: getattr(reread, name) for name in names if getattr(reread, name) is not None}
-        proposal = state["extracted"].model_copy(update=patch)
+        proposal = Extraction.model_validate(state["extracted"]).model_copy(update=patch)
         evaluated = match_fields(proposal, state["lines"], "model")
         accepted = {
             name: candidate for name in patch if (candidate := evaluated[name])["status"] == "supported"
@@ -147,7 +167,7 @@ def build_graph(
         fx(state["fields"])
         return {"result": {**state["result"], "review": bool(state["result"]["flags"])}}
 
-    graph = StateGraph(State)
+    graph = StateGraph(State, context_schema=DocumentRuntime)
     nodes = {
         "prepare": prepare_node,
         "ocr_evidence": ocr_node,

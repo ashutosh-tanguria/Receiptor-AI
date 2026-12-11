@@ -26,7 +26,7 @@ from .db import (
 from .documents import DocumentError, clean_filename, inspect_document, prepare
 from .fx import fx_key, resolve_fx
 from .ledger import needed_rate
-from .pipeline import build_graph
+from .pipeline import DocumentRuntime, build_graph
 from .providers import ProviderPool
 
 LOG = logging.getLogger("receiptor")
@@ -180,14 +180,15 @@ class Service:
             graph = build_graph(
                 self.settings, self.providers, lambda step: self._progress(job_id, token, step), fx
             )
+            document_runtime = DocumentRuntime(raw)
             result = graph.invoke(
                 {
-                    "raw": raw,
                     "mime": document.mime,
                     "workspace": workspace.id,
                     "receipt": receipt.id,
                     "demo": workspace.demo,
-                }
+                },
+                context=document_runtime,
             )
             if result["lines"]:
                 state = "retryable" if result.get("provider_error") else "done"
@@ -216,10 +217,10 @@ class Service:
                     **result["result"],
                     "metadata": result["metadata"],
                     "source": result["source"],
-                    "extraction": result["extracted"].model_dump(mode="json"),
+                    "extraction": result["extracted"],
                 }
                 session.execute(delete(Preview).where(Preview.document_id == document.id))
-                for page in result["pages"]:
+                for page in document_runtime.pages:
                     session.add(
                         Preview(
                             document_id=document.id,

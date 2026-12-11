@@ -16,7 +16,7 @@ from sqlalchemy import select
 from receiptor.config import Settings
 from receiptor.db import Database, Document, Receipt, Usage, Workspace, new_token
 from receiptor.documents import inspect_document
-from receiptor.pipeline import build_graph
+from receiptor.pipeline import DocumentRuntime, build_graph
 from receiptor.providers import ProviderPool
 from receiptor.schema import number
 
@@ -89,13 +89,13 @@ def evaluate(args, temp):
             started = time.monotonic()
             fields = graph.invoke(
                 {
-                    "raw": raw,
                     "mime": mime,
                     "strategy": arm,
                     "demo": arm == "ocr",
                     "workspace": owner.id,
                     "receipt": receipt.id,
-                }
+                },
+                context=DocumentRuntime(raw),
             )
             expected = {key: ground[name]["expected"][key] for key in KEYS if key in ground[name]["expected"]}
             values = {key: fields["fields"][key]["value"] for key in KEYS}

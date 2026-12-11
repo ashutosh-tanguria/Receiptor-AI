@@ -143,7 +143,11 @@ def test_conditionally_rereads_once_and_requires_independent_evidence(monkeypatc
     for initial, checked, calls, total, review in scenarios:
         pool = StubPool(initial, checked)
         graph = pipeline.build_graph(Settings(_env_file=None), pool, lambda _: None, lambda _: None)
-        result = graph.invoke({"raw": b"", "mime": "image/png", "workspace": "test", "receipt": "test"})
+        result = graph.invoke(
+            {"mime": "image/png", "workspace": "test", "receipt": "test"},
+            context=pipeline.DocumentRuntime(b""),
+        )
+        json.dumps(result)
         assert pool.calls == calls
         assert result["fields"]["total"]["value"] == total
         assert result["result"]["review"] is review
