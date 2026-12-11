@@ -20,6 +20,7 @@ from .db import (
     Audit,
     Database,
     Document,
+    FXAttempt,
     Job,
     Preview,
     Receipt,
@@ -32,7 +33,8 @@ from .db import (
 from .documents import ocr_installed
 from .evidence import field_status
 from .finance import finance
-from .ledger import duplicate_candidates, make_snapshot, render_csv, rows_for
+from .fx import RETRY_DELAYS, fx_key
+from .ledger import duplicate_candidates, make_snapshot, needed_rate, render_csv, rows_for
 from .providers import ProviderPool
 from .schema import (
     Correction,
@@ -481,6 +483,24 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             result = {"id": job.id, "state": job.state}
         service.wake.set()
         return result
+
+    @api.post("/api/receipts/{receipt_id}/retry-fx", status_code=202)
+    def retry_fx(receipt_id: str, request: Request, authorization: Auth = None):
+        with db.session(write=True) as session:
+            workspace = owner(session, authorization, write=True)
+            receipt = scoped(session, Receipt, receipt_id, workspace)
+            throttle(session, request, "fx", 12)
+            pair = needed_rate(receipt, workspace)
+            if not pair or pair[0] == pair[1] or pair[2] > datetime.now(UTC).date().isoformat():
+                error(422, "fx_not_ready", "Check the receipt amount, original currency and date")
+            attempt = session.scalar(
+                select(FXAttempt).where(FXAttempt.cache_key == fx_key(*pair)).with_for_update()
+            )
+            if attempt and attempt.attempts >= len(RETRY_DELAYS):
+                attempt.attempts = 0
+                attempt.next_at = max(attempt.next_at, int(time.time()))
+        service.wake.set()
+        return {"state": "scheduled"}
 
     @api.post("/api/receipts/{receipt_id}/duplicate-decision")
     def decide_duplicate(receipt_id: str, body: DuplicateDecision, authorization: Auth = None):

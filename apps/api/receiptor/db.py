@@ -137,6 +137,13 @@ class FXRow(Base):
     observation: Mapped[dict] = mapped_column(DATA)
 
 
+class FXAttempt(Base):
+    __tablename__ = "receiptor_fx_attempts"
+    cache_key: Mapped[str] = mapped_column(String(24), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_at: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class Counter(Base):
     __tablename__ = "receiptor_counters"
     key: Mapped[str] = mapped_column(String(128), primary_key=True)

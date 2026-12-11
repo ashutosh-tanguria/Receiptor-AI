@@ -99,7 +99,13 @@ def run(args):
             started = time.monotonic()
             while time.monotonic() - started < args.wait:
                 snap = summary()
-                if all(row["job"]["state"] not in ("queued", "processing") for row in snap["rows"]):
+                settled = snap["rows"] and all(
+                    row["job"]["state"] not in ("queued", "processing") for row in snap["rows"]
+                )
+                required = [
+                    row for row in snap["rows"] if row["filename"] in {"new-bistro.jpg", "hotel_fr.pdf"}
+                ]
+                if settled and len(required) == 2 and all(row["fx"] for row in required):
                     break
                 time.sleep(1.3)
             rows = {row["filename"]: row for row in snap["rows"]}

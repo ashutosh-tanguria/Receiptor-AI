@@ -4,7 +4,7 @@ from .config import Settings
 
 
 def apply(engine):
-    from .db import Base
+    from .db import Base, FXAttempt
 
     with engine.begin() as connection:
         if engine.dialect.name == "postgresql":
@@ -23,6 +23,13 @@ def apply(engine):
                     connection.exec_driver_sql(f'REVOKE ALL ON TABLE "{table.name}" FROM PUBLIC')
                 connection.exec_driver_sql("ALTER TABLE receiptor_schema_versions ENABLE ROW LEVEL SECURITY")
             connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (1)"))
+
+        if 2 not in versions:
+            FXAttempt.__table__.create(connection, checkfirst=True)
+            if engine.dialect.name == "postgresql":
+                connection.exec_driver_sql("ALTER TABLE receiptor_fx_attempts ENABLE ROW LEVEL SECURITY")
+                connection.exec_driver_sql("REVOKE ALL ON TABLE receiptor_fx_attempts FROM PUBLIC")
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (2)"))
 
 
 if __name__ == "__main__":

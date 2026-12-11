@@ -1,15 +1,17 @@
 import json
+import time
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
 import httpx
 from sqlalchemy import select
 
-from .db import Database, FXRow, timestamp, uid
+from .db import Database, FXAttempt, FXRow, timestamp, uid
 from .finance import rounded
 from .schema import exponent, iso_date, number
 
 URL = "https://api.frankfurter.dev/v2/rate"
+RETRY_DELAYS = (10, 30, 120)
 
 
 def serial(value):
@@ -62,12 +64,23 @@ def resolve_fx(db: Database, base: str, quote: str, requested: str, stale: int) 
     if base == quote:
         return identity(base, requested)
     key = fx_key(base, quote, requested)
-    with db.session() as session:
+    if requested > date.today().isoformat():
+        return None
+    with db.session(write=True) as session:
         row = session.scalar(select(FXRow).where(FXRow.cache_key == key))
         if row:
             return row.observation
-    if requested > date.today().isoformat():
-        return None
+        session.execute(
+            db.insert(FXAttempt)
+            .values(cache_key=key, attempts=0, next_at=0)
+            .on_conflict_do_nothing(index_elements=[FXAttempt.cache_key])
+        )
+        attempt = session.scalar(select(FXAttempt).where(FXAttempt.cache_key == key).with_for_update())
+        now = int(time.time())
+        if attempt.next_at > now or attempt.attempts >= len(RETRY_DELAYS):
+            return None
+        attempt.next_at = now + RETRY_DELAYS[attempt.attempts]
+        attempt.attempts += 1
     try:
         response = httpx.get(
             f"{URL}/{base}/{quote}",

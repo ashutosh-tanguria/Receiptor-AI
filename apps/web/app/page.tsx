@@ -317,7 +317,9 @@ function App() {
           section === "overview" ? <Overview snapshot={snapshot} proof={id => void showProof(id)} filter={value => {setCategory(value);go("ledger");}} open={open} goInbox={() => go("inbox")}/> :
           section === "inbox" ? <Inbox rows={snapshot.rows} upload={files => void upload(files)} busy={busy} demo={work.demo} outcomes={outcomes} open={open}/> :
           section === "studio" ? <Studio receipt={receipt} rows={snapshot.rows} loading={receiptLoading} error={receiptError} token={work.token}
-            open={open} save={saveReceipt} retry={retry} decide={decide} busy={busy}/> :
+            open={open} save={saveReceipt} retry={retry}
+            retryFx={id => void mutate(() => json(`/api/receipts/${id}/retry-fx`, work.token, {method:"POST"}), "Historical FX retry scheduled.")}
+            decide={decide} busy={busy}/> :
           section === "ledger" ? <Ledger snapshot={snapshot} open={open} category={category} setCategory={setCategory} goUpload={() => go("inbox")}/> :
           section === "assistant" ? <Conversation history={history} busy={busy} send={send} open={open}/> :
           <Reports snapshot={snapshot} proof={id => void showProof(id)} busy={busy} exportFile={() => void mutate(() =>

@@ -15,6 +15,7 @@ from .db import (
     Counter,
     Database,
     Document,
+    FXAttempt,
     FXRow,
     Job,
     Preview,
@@ -24,7 +25,7 @@ from .db import (
     timestamp,
 )
 from .documents import DocumentError, clean_filename, inspect_document, prepare
-from .fx import fx_key, resolve_fx
+from .fx import RETRY_DELAYS, fx_key, resolve_fx
 from .ledger import needed_rate
 from .pipeline import DocumentRuntime, build_graph
 from .providers import ProviderPool
@@ -54,7 +55,6 @@ class Service:
         self.settings, self.db, self.providers, self.storage = settings, db, providers, storage
         self.stop = threading.Event()
         self.wake = threading.Event()
-        self.fx_recent: dict[str, float] = {}
 
     def enqueue(self, session, owner: Workspace, files: list, request_key: str | None = None) -> list:
         # Serialize storage admission across workspaces. The lock lives in PostgreSQL or SQLite.
@@ -286,8 +286,7 @@ class Service:
             session.delete(workspace)
 
     def catch_up_fx(self) -> bool:
-        now = time.monotonic()
-        self.fx_recent = {key: until for key, until in self.fx_recent.items() if until > now}
+        now = int(time.time())
         with self.db.session() as session:
             rows = session.execute(
                 select(Receipt, Workspace)
@@ -305,16 +304,24 @@ class Service:
             if not pairs:
                 return False
             known = set(session.scalars(select(FXRow.cache_key).where(FXRow.cache_key.in_(list(pairs)))))
+            delayed = set(
+                session.scalars(
+                    select(FXAttempt.cache_key).where(
+                        FXAttempt.cache_key.in_(list(pairs)),
+                        (FXAttempt.attempts >= len(RETRY_DELAYS)) | (FXAttempt.next_at > now),
+                    )
+                )
+            )
+            today = timestamp()[:10]
             missing = next(
                 (
                     pair
                     for key, pair in pairs.items()
-                    if key not in known and key not in self.fx_recent and pair[2] <= timestamp()[:10]
+                    if key not in known and key not in delayed and pair[2] <= today
                 ),
                 None,
             )
         if missing:
-            self.fx_recent[fx_key(*missing)] = now + 300
             resolve_fx(self.db, *missing, self.settings.fx_max_stale_days)
         return missing is not None
 

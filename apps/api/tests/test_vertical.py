@@ -180,3 +180,31 @@ def test_fx_validation_and_identity():
         with pytest.raises(ValueError):
             fx.validate_rate({**body, **invalid}, "USD", "INR", "2025-06-14", 7)
     assert fx.convert("25", fx.identity("JPY", "2025-06-14")) == "25"
+
+
+def test_historical_retry_is_bounded_and_survives_database_restart(harness, monkeypatch):
+    import httpx
+
+    from receiptor.db import Database, FXAttempt
+
+    _, service = harness
+    requested = "2025-06-13"
+    pair = ("USD", "INR", requested)
+    cache_key = fx.fx_key(*pair)
+    calls = []
+
+    def temporary(_url, **kwargs):
+        calls.append(kwargs["params"]["date"])
+        raise httpx.ReadTimeout("synthetic FX outage")
+
+    monkeypatch.setattr(httpx, "get", temporary)
+    assert fx.resolve_fx(service.db, *pair, 7) is None
+    reopened = Database(service.settings)
+    assert fx.resolve_fx(reopened, *pair, 7) is None
+    assert calls == [requested]
+
+    for _ in range(3):
+        with reopened.session(write=True) as session:
+            session.get(FXAttempt, cache_key).next_at = 0
+        assert fx.resolve_fx(reopened, *pair, 7) is None
+    assert calls == [requested] * 3

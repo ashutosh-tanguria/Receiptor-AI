@@ -8,7 +8,7 @@ import { Empty, Notice, Spinner, Status } from "./ui";
 type Props = {
   receipt: Receipt | null; rows: Row[]; loading: boolean; error: string; token: string;
   open: (id: string) => void; save: (receipt: Receipt, changes: Record<string,string|null>, confirmations: string[]) => Promise<boolean>;
-  retry: (id: string) => void; decide: (receipt: Receipt, candidate: string, action: string) => void; busy: boolean;
+  retry: (id: string) => void; retryFx: (id: string) => void; decide: (receipt: Receipt, candidate: string, action: string) => void; busy: boolean;
 };
 const primaryFields = ["merchant", "date", "total", "currency", "tax", "category"];
 
@@ -125,7 +125,7 @@ function FieldsPane({receipt, save, busy, choose, selected}: {
   </section>;
 }
 
-export function Studio({receipt, rows, loading, error, token, open, save, retry, decide, busy}: Props) {
+export function Studio({receipt, rows, loading, error, token, open, save, retry, retryFx, decide, busy}: Props) {
   const [selection, setSelection] = useState<{id:string; field:string; page:number} | null>(null);
   const defaultPage = receipt?.fields.total?.evidence_ref ? receipt.fields.total.page ?? 1 : 1;
   const page = selection?.id === receipt?.id ? selection?.page ?? defaultPage : defaultPage;
@@ -174,7 +174,8 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
             <p>Source <strong>{receipt.fx.source}</strong></p></div>
             {!!receipt.fx.providers.length && <details className="extra-fields"><summary>{receipt.fx.providers.length} contributing providers</summary>
               <ul className="provider-list">{receipt.fx.providers.map((provider, index) => <li key={index}>{provider.key} · {provider.date} · {provider.rate}</li>)}</ul></details>}</> :
-            <div className="report-content"><p>Conversion requires an original amount, currency, source date, and a valid historical rate.</p></div>}
+            <div className="report-content"><p>Conversion requires an original amount, currency, source date, and a valid historical rate.</p>
+              {receipt.inclusion === "fx_pending" && <button className="button secondary small" disabled={busy} onClick={() => retryFx(receipt.id)}><RotateCcw size={14}/> Retry FX</button>}</div>}
         </section>
       </div>
       {!!receipt.duplicates.length && <section className="panel"><div className="panel-head"><div><h2>Duplicate review</h2><p>Resolve matching records to control how they enter the total.</p></div></div>
