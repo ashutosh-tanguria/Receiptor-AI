@@ -5,9 +5,28 @@
 December 13, 2026, 01:58 IST. Engineering started from deployed source checkpoint `33e11a3`. The first local release commit was `96653cc`.
 
 - Account-owned workspaces use server-verified Supabase identities. Explicit guest claims preserve stored records and pairing, revoke the guest token and outlive guest expiry. Group invitations bind named participants to verified accounts. Policy checks, independent manager/finance decisions and reimbursements record their own history. Accounting exports use the canonical verified ledger.
-- Backend regression exited 0 with **67 tests** including actual Tesseract on synthetic receipts, simulated Supabase identity and simulated Telegram delivery. PostgreSQL 18 upgraded the synthetic legacy schema 8 to 11, reapplied migrations, preserved its workspace and enforced RLS and revoked Data API grants for seven added tables. Frontend lint, type checking and production build passed. Chromium with simulated identity passed account sign-in, guest claim, session restoration, invitation, role assignment, business access and sign-out at 390, 768 and 1280 px.
+- Backend regression exited 0 with **67 tests** including actual Tesseract on synthetic receipts, simulated Supabase identity and simulated Telegram delivery. PostgreSQL 18 upgraded the synthetic legacy schema 8 to 11, reapplied migrations, preserved its workspace and enforced RLS and revoked Data API grants for seven added tables. Frontend lint, type checking and production build passed. Nine Chromium regression journeys passed with local OCR and simulated Telegram configuration. A separate Chromium journey with simulated identity passed account sign-in, guest claim, session restoration, invitation, role assignment, business access and sign-out at 390, 768 and 1280 px.
 - Local OCR recovered the payee and reference on the supplied private PhonePe screenshot. It read outgoing direction and left amount, currency, date and status unresolved. The independent synthetic case verifies the complete workflow including explicit INR 50 inclusion and Telegram outcome deduplication. The real screenshot stayed local.
 - Hosted accounts require publishable-key settings for the existing Supabase project and configured email delivery. Google OAuth, actual Telegram delivery, and imports into the named accounting applications require separate verification. [Deployment and account setup](docs/DEPLOYMENT.md) · [Financial workflows](docs/FINANCIAL_WORKFLOWS.md)
+
+**Hosted acceptance, December 13, 2026, 02:04 IST.** Production Vercel served the revised Verification Studio and accounting bundles. Render served the new routes with private Storage and configured live AI. The hosted six-file smoke passed all seven checks with six successful Gemini Flash Lite extractions, historical USD and EUR conversion, source privacy, corrections, citations, CSV and PDF. An independent hosted synthetic payment entered verified spending once and matched its accounting export. Telegram and account tests used simulated services. [Smoke evidence](docs/evidence/release/hosted-final-smoke.json) · [Vercel deploy](https://vercel.com/ashutosh-tangurias-projects/receiptor-ai/8XsrftxTMmeoSKV6LFxKryDVZJH7)
+
+## Final mission phase status
+
+| Phase | Result |
+| --- | --- |
+| P0 Payment review and Telegram | Manual correction and merchant classification passed. Local OCR could read only part of the private PhonePe image. The outcome outbox and secure links passed simulated delivery. |
+| P1 Accounts | Code and claim migration verified with simulated identity. Hosted Auth requires the owner’s project settings. |
+| P2 Groups | Invitation expiry and revocation, access checks, allocations and transfer permissions passed locally. |
+| P3 Business | Policy, manager and finance decisions, rejection, resubmission and recorded reimbursement passed locally. |
+| P4 Accounting | Verified rows, refunds, currency, unknown tax and file generation passed. Imports into accounting products remain open. |
+| P5 UI | Nine browser regressions and a separate account/group browser journey passed. Physical-device QA remains open. |
+| P6 Assistant | Canonical ledger and source citations passed. Group and business answers use scoped records. |
+| P7 Integrity and security | Authorization isolation and the PostgreSQL 8–11 migration rehearsal passed. |
+| P8 Regression | 67 Python tests and nine Chromium regression journeys passed. |
+| P9 Handoff | Release and deployment documentation updated. |
+| P10 Deployment | Vercel and Render are serving the new release. Hosted workflow outcomes appear below. |
+| P11 Submission | Demo recording and submission remain owner actions. |
 
 ## Payment review checkpoint
 

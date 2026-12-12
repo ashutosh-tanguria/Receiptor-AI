@@ -4,7 +4,7 @@
 
 **Public app** [Vercel](https://receiptor-ai-xi.vercel.app) and [Render API readiness](https://receiptor-api.onrender.com/ready).
 
-**Engineering revision** Both existing hosts deployed [`86f986f`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/86f986f). See [build status](BUILD_STATUS.md).
+**Engineering revision** [`d0626e1`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/d0626e1) is pushed to `main`. Payment review checkpoint [`96653cc`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/96653cc). Both existing hosts served this release. [Build status](BUILD_STATUS.md) · [Hosted smoke](docs/evidence/release/hosted-final-smoke.json).
 
 **Deadline** Sunday, December 13, 2026 at 21:00 IST. Target 19:30 IST. Verify registration and keep links accessible through results. [Official event](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026), [Official PS-02](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2), [Official rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules).
 
@@ -12,15 +12,15 @@
 
 | Official requirement | Local result | Hosted verification |
 | --- | --- | --- |
-| Batch JPG, PNG, screenshot and PDF upload | Mixed synthetic inputs, partial rejection and persisted processing passed | Pending |
-| Merchant, date, amount, currency, visible tax and category | Real Gemini image and PDF extraction and real Groq fallback verified. OpenRouter returned HTTP 429 | Pending public verification |
-| Historical conversion into reporting currency | Real Frankfurter v2 USD, EUR and JPY to INR. Decimal and stale-date checks passed | Pending |
-| Duplicate, unreadable and inconsistency detection | Exact repeat held out, cropped total stays unknown, mismatch flagged | Pending |
-| Confidence and field corrections | Genuine preview highlighting, original download, edit revision and recalculation passed | Pending |
-| Spending questions and receipt citations | Local and live Gemini question interpretation, deterministic totals and clickable citations passed | Pending public verification |
-| CSV or PDF report | Both formats passed shared snapshot fingerprint and totals checks | Pending |
+| Batch JPG, PNG, screenshot and PDF upload | Mixed synthetic inputs, partial rejection and persisted processing passed | Passed |
+| Merchant, date, amount, currency, visible tax and category | Real Gemini image and PDF extraction and real Groq fallback verified. OpenRouter returned HTTP 429 | Passed with live Gemini |
+| Historical conversion into reporting currency | Real Frankfurter v2 USD, EUR and JPY to INR. Decimal and stale-date checks passed | Passed |
+| Duplicate, unreadable and inconsistency detection | Exact repeat held out, cropped total stays unknown, mismatch flagged | Passed |
+| Confidence and field corrections | Genuine preview highlighting, original download, edit revision and recalculation passed | Passed |
+| Spending questions and receipt citations | Local and live Gemini question interpretation, deterministic totals and clickable citations passed | Passed with live Gemini |
+| CSV or PDF report | Both formats passed shared snapshot fingerprint and totals checks | Passed |
 
-Payment evidence remains outside outgoing spending. Signed Telegram capture and the final-outcome outbox have simulated coverage. Live delivery requires a receipt from the existing paired private chat. Render Free can delay background work until the next wake-up. The demo recording, physical-device QA and submission remain open. [Release evidence](docs/evidence/release/README.md)
+Verification Studio can include a successful outgoing merchant payment after the user checks its purpose and receipt fields. Matching invoice evidence awaits duplicate review. Signed Telegram capture and the final-outcome outbox have simulated coverage. Live delivery requires a receipt from the existing paired private chat. Render Free can defer background work until the next wake-up. Permanent accounts, collaborative groups and business claims require the existing Supabase Auth project settings. Accounting files passed local structural checks. The demo recording, physical-device QA and submission remain open. [Release evidence](docs/evidence/release/README.md)
 
 ## Short description
 
@@ -49,8 +49,10 @@ For a local rehearsal, open [the local app](http://localhost:3000), choose **Try
 - [x] Provision and verify the private Supabase Storage bucket.
 - [x] Verify that the configured PostgreSQL URI opens a read-only connection.
 - [x] Deploy the update to the existing Render and Vercel services.
-- [ ] Run the hosted smoke with `--require-hosted`; verify the deployed URLs, free-host cold start and source access in incognito.
+- [x] Run the six-file hosted smoke with `--require-hosted`. The production URLs, original download authorization and export consistency passed.
+- [ ] Verify the public project and demo links in a fresh browser profile before submission.
 - [x] Record the paired model evaluation on the synthetic development fixtures.
 - [ ] Send one synthetic receipt as a photo to the existing paired Telegram bot. Confirm that one formatted outcome arrives with receipt and workspace buttons.
+- [ ] Enable email accounts on Render and Vercel using the existing project’s publishable key. Enable Google only if configured. [Account setup](docs/DEPLOYMENT.md#enable-permanent-accounts-on-the-existing-supabase-project)
 - [ ] Record and publish the demo video within three minutes.
 - [ ] Submit once through the registered owner account and verify confirmation before the deadline.
