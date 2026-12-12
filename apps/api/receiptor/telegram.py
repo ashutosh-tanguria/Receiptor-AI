@@ -34,12 +34,14 @@ class Reply:
     csv: str | None = None
     buttons: tuple[tuple[str, str], ...] = ()
     binding_created: str | None = None
+    html: bool = False
 
 
 class TelegramDeliveryError(RuntimeError):
-    def __init__(self, *, retryable=False, retry_after=0, uncertain=False):
+    def __init__(self, *, retryable=False, retry_after=0, uncertain=False, reason="unknown"):
         super().__init__("Telegram delivery failed")
         self.retryable, self.retry_after, self.uncertain = retryable, retry_after, uncertain
+        self.reason = reason
 
 
 def telegram_ready(settings):
@@ -96,16 +98,25 @@ class TelegramTransport:
                 if type(after) is not int:
                     header = response.headers.get("Retry-After", "")
                     after = int(header) if header.isascii() and header.isdigit() and len(header) <= 8 else 30
-                raise TelegramDeliveryError(retryable=True, retry_after=max(1, min(86400, after)))
+                raise TelegramDeliveryError(
+                    retryable=True, retry_after=max(1, min(86400, after)), reason="rate_limit"
+                )
             if response.status_code >= 500:
-                raise TelegramDeliveryError(retryable=body.get("ok") is False, uncertain=not body)
+                raise TelegramDeliveryError(
+                    retryable=body.get("ok") is False,
+                    uncertain=body.get("ok") is not False,
+                    reason="server_error",
+                )
             if body.get("ok") is not True:
-                raise TelegramDeliveryError(uncertain=response.is_success and body.get("ok") is not False)
+                raise TelegramDeliveryError(
+                    uncertain=response.is_success and body.get("ok") is not False,
+                    reason=f"http_{response.status_code}",
+                )
             return body.get("result")
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
-            raise TelegramDeliveryError(retryable=True) from None
+            raise TelegramDeliveryError(retryable=True, reason="connect") from None
         except httpx.HTTPError:
-            raise TelegramDeliveryError(uncertain=True) from None
+            raise TelegramDeliveryError(uncertain=True, reason="transport_uncertain") from None
 
     def file(self, identifier, cap):
         result = self.call("getFile", {"file_id": identifier})
@@ -136,12 +147,16 @@ class TelegramTransport:
             )
         elif reply.text:
             data = {"chat_id": reply.chat, "text": reply.text, "link_preview_options": {"is_disabled": True}}
+            if reply.html:
+                data["parse_mode"] = "HTML"
             secure_buttons = [(label, url) for label, url in reply.buttons if url.startswith("https://")]
             if secure_buttons:
                 data["reply_markup"] = {
                     "inline_keyboard": [[{"text": label, "url": url}] for label, url in secure_buttons]
                 }
-            self.call("sendMessage", data, timeout=8)
+            result = self.call("sendMessage", data, timeout=8)
+            if reply.html and (not isinstance(result, dict) or not positive_id(result.get("message_id"))):
+                raise TelegramDeliveryError(uncertain=True, reason="missing_message_id")
 
 
 class TelegramCapture:
@@ -394,7 +409,14 @@ class TelegramCapture:
                 for entry in photos
                 if type(entry.get("file_size", 0)) is int and 0 <= entry.get("file_size", 0) <= self.cap
             ]
-            item = acceptable[-1] if acceptable else None
+            item = max(
+                reversed(acceptable),
+                key=lambda entry: (
+                    (positive_id(entry.get("width")) or 0) * (positive_id(entry.get("height")) or 0),
+                    entry.get("file_size", 0),
+                ),
+                default=None,
+            )
             filename = "telegram-photo.jpg"
         identifier = item.get("file_id") if isinstance(item, dict) else None
         size = item.get("file_size") if isinstance(item, dict) else None
@@ -418,7 +440,7 @@ class TelegramCapture:
             if result.get("error"):
                 return Reply(chat, result["error"])
         self.service.wake.set()
-        return None  # The committed upload produces the same acknowledgement as web capture.
+        return None  # The job publishes its outcome after the ledger transaction commits.
 
     def _reject(self, update, chat, reason):
         with self.db.session(write=True) as session:

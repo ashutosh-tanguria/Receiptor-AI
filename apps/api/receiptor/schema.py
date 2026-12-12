@@ -210,7 +210,7 @@ class Question(StrictModel):
 
 
 class QueryPlan(StrictModel):
-    action: Literal["summary", "receipts", "flagged", "fx", "compare", "unsupported"]
+    action: Literal["summary", "receipts", "flagged", "fx", "compare", "top_merchant", "unsupported"]
     category: Category | None = None
     start: str | None = None
     end: str | None = None

@@ -395,7 +395,9 @@ test("Telegram preferences persist and receipt links open the authorized studio"
   await page.getByRole("button", {name:"Start workspace"}).click();
   await page.goto("/?section=Capture");
   await expect(page.getByRole("heading", {name:"Telegram notifications"})).toBeVisible();
-  await page.getByLabel("Processing started").check();
+  await expect(page.getByLabel("Processing started")).toHaveCount(0);
+  await expect(page.getByLabel("Upload acknowledgements")).toHaveCount(0);
+  await page.getByLabel("Processing failures").uncheck();
   await page.getByLabel("Spending summary").selectOption("weekly");
   await page.getByLabel("Time zone").fill("Asia/Kolkata");
   await page.getByLabel("Quiet hours start").fill("22:00");
@@ -403,7 +405,7 @@ test("Telegram preferences persist and receipt links open the authorized studio"
   await page.getByRole("button", {name:"Save preferences"}).click();
   await expect(page.getByRole("status")).toHaveText("Notification preferences saved.");
   await page.goto("/?section=Capture");
-  await expect(page.getByLabel("Processing started")).toBeChecked();
+  await expect(page.getByLabel("Processing failures")).not.toBeChecked();
   await expect(page.getByLabel("Spending summary")).toHaveValue("weekly");
   await expect(page.getByLabel("Quiet hours start")).toHaveValue("22:00");
   await page.getByLabel("Enable notifications").uncheck();

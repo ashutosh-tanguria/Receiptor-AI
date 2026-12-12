@@ -1,5 +1,15 @@
 # Receiptor AI build status
 
+## Final receipt outcomes and financial assistant
+
+December 12, 2026, 22:06 IST. Started from `1cbe91d` on the deployed `main` branch.
+
+- Web, mobile and Telegram intake now publish one receipt outcome per processing attempt in the committed PostgreSQL outbox. The Telegram sender runs independently of extraction, keeps receipt links on individual messages, honors the existing private binding and preferences, and retries explicit transient errors. Render Free can defer delivery until wake-up. Interrupted sends with unknown delivery status are held for inspection to prevent duplicate messages.
+- Marketplace tax invoices with a routine order heading and compact rupee totals preserve source evidence. Spending conflicts and ambiguous payments still require review. Compound questions use up to four local typed requests over one ledger snapshot. The sidebar and Trust Meter distinguish configured routes, actual extraction providers, OCR and provider errors, and show the actual daily quota window.
+- Local verification exited 0 with 64 backend tests, including actual OCR on synthetic inputs, simulated Telegram webhook and Bot API, GST totals, empty category, duplicate exclusion, incoming payments, reconciliation, shared balances, quota reset and compound citations. Ruff, frontend lint, type checking and the Next.js production build passed. Seven existing OCR layouts matched 44/44 field labels without inference. The French counter sample still had an arithmetic flag.
+- Git history pattern checks and exact comparisons against configured local database/provider/storage credentials returned no hits. Tracked financial fixtures and release evidence are labeled synthetic. Telegram credentials are hosted and were excluded from the exact-value comparison.
+
+
 ## Automatic financial verification and Telegram release
 
 December 12, 2026, 21:22 IST. Started from `fe7ce92` on the deployed `main` branch. The existing production frontend returned HTTP 200 and the API readiness check reported configured AI, OCR and private storage before this release. [Frontend](https://receiptor-ai-xi.vercel.app) · [API readiness](https://receiptor-api.onrender.com/ready)

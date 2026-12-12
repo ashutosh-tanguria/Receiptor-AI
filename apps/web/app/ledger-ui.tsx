@@ -186,13 +186,16 @@ export function Overview({snapshot, proof, drill, open, goInbox, goInsights, goR
       <div className="kv">{snapshot.call_budget?.enabled && <>
         <p>Daily workspace AI calls <strong>{snapshot.call_budget.used} / {snapshot.call_budget.cap}</strong></p>
         <p>Budget status <strong>{snapshot.call_budget.service_limit_reached ? "Service cap reached" :
-          snapshot.call_budget.used >= snapshot.call_budget.cap ? "Workspace cap reached" : "Calls available · resets 00:00 UTC"}</strong></p>
+          snapshot.call_budget.used >= snapshot.call_budget.cap ? "Workspace cap reached" : "Calls available"}</strong></p>
+        {snapshot.call_budget.reset_at && <p>Daily quota resets <strong>{new Date(snapshot.call_budget.reset_at).toLocaleString(undefined, {timeZoneName: "short"})}</strong></p>}
       </>}<p>Extraction attempts <strong>{calls.filter(call => call.purpose === "extract").length}</strong></p>
         <p>Targeted rereads <strong>{calls.filter(call => call.purpose === "verify").length}</strong></p>
         {!!calls.length && <p>Attempts after fallback or retry <strong>{calls.filter(call => call.fallback_reason).length}</strong></p>}
         {!!timedCalls.length && <p>Mean recorded call time <strong>{Math.round(timedCalls.reduce((sum, ms) => sum + ms, 0) / timedCalls.length).toLocaleString()} ms</strong></p>}
         <p>Source-backed critical fields <strong>{snapshot.evidence_counts.source_backed} / {snapshot.evidence_counts.evaluated}</strong></p>
-        <p>Model route <strong>{calls.length ? [...new Set(calls.map(call => call.provider))].join(", ") : "No model calls"}</strong></p></div>
+        <p>Successful extraction providers <strong>{[...new Set(calls.filter(call => call.purpose === "extract" && call.status === "ok").map(call => call.provider))].join(", ") || "None recorded"}</strong></p>
+        <p>OCR-only documents <strong>{snapshot.rows.filter(row => row.extraction_source === "ocr").length}</strong></p>
+        <p>Unsuccessful AI attempts <strong>{calls.filter(call => !["ok", "reserved"].includes(call.status)).length}</strong></p></div>
     </section>
   </div>;
 }

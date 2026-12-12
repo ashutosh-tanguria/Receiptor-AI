@@ -11,7 +11,7 @@ export type Candidate = { receipt_id: string; filename: string; reason: string; 
 export type Row = {
   id: string; filename: string; pages: number; revision: number; merchant: string | null;
   date: string | null; currency: string | null; total: string | null; tax: string | null; tax_evidence: string;
-  category: string | null; converted: string | null; inclusion: Inclusion; source_type?: string; fx: Fx | null;
+  category: string | null; converted: string | null; inclusion: Inclusion; source_type?: string; extraction_source?: string; fx: Fx | null;
   flags: string[]; duplicates: Candidate[];
   payment_evidence?: "review" | "supported" | "reviewed"; needs_review?: boolean;
   job: { id: string; state: string; progress: string; attempt: number; error: string | null };
@@ -20,7 +20,7 @@ export const needsReview = (row: Row) => row.needs_review ?? (
   !["outside_period", "excluded", "processing"].includes(row.inclusion) &&
   (row.inclusion !== "verified" || ["conflict", "partial"].includes(row.tax_evidence))
 );
-export type Usage = { provider: string; model: string; actual_model?: string; purpose: string; status: string; ms?: number; fallback_reason?: string | null };
+export type Usage = { receipt_id?: string | null; provider: string; model: string; actual_model?: string; purpose: string; status: string; ms?: number; fallback_reason?: string | null };
 export type Point = {label: string; amount: string; receipt_ids: string[]; contributions?: Record<string, string>};
 export type DashboardData = {
   processed: number; review: number; average: string | null; largest: Point | null;
@@ -35,7 +35,8 @@ export type Snapshot = {
   evidence_counts: {evaluated: number; source_backed: number; human_confirmed: number};
   dashboard: DashboardData; usage: Usage[];
   reconciliation_summary: {reconciled: number; unmatched: number; held: number};
-  call_budget: {used: number; cap: number; service_limit_reached: boolean; enabled: boolean};
+  ai_providers?: string[];
+  call_budget: {used: number; cap: number; service_limit_reached: boolean; enabled: boolean; reset_at?: string};
 };
 export type Field = {
   value: string | null; confidence: string; status: string; reasons: string[];
@@ -71,7 +72,7 @@ export type Answer = {
   answer: string; interpretation: string; fingerprint: string; navigation?: "reconciliation" | "groups"; group_id?: string;
   citations: { id: string; merchant: string; date: string | null; amount: string | null; rate: string | null; rate_date: string | null }[];
 };
-export type Ready = { status: string; ocr: boolean; ai_configured: boolean; mode: string };
+export type Ready = { status: string; ocr: boolean; ai_configured: boolean; ai_providers?: string[]; mode: string };
 
 export const statusLabels: Record<Inclusion, string> = {
   verified: "Verified", provisional: "Needs review", unknown: "Unknown amount or date", fx_pending: "FX pending",
@@ -91,6 +92,8 @@ export const stages: Record<string, string> = {
 };
 export function processingMessage(code: string) {
   const messages: Record<string, string> = {
+    ai_daily_quota: "The daily AI quota is exhausted. OCR can continue.",
+    verification_allowance_used: "The targeted reread was already used for this receipt.",
     rate_limited: "The model provider is temporarily rate limited.",
     budget_or_verification_used: "The daily AI budget or the receipt’s reread allowance has been reached.",
     provider_timeout_or_network: "The model provider timed out or could not be reached.",

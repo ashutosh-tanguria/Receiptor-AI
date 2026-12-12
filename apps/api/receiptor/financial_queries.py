@@ -12,7 +12,7 @@ def matches_name(text, name):
     return bool(re.search(rf"(?<!\w){re.escape(simplify(name))}(?!\w)", text))
 
 
-def extended_answer(session, workspace, question):
+def extended_answer(session, workspace, question, snapshot=None):
     text = simplify(question)
     refers_to_groups = re.search(
         r"\b(?:groups?|owe[sd]?|settlements?|funds?|reimbursements?)\b|\bparticipant balances?\b", text
@@ -20,9 +20,18 @@ def extended_answer(session, workspace, question):
     refers_to_payments = re.search(r"\b(?:payments?|refunds?)\b", text) and re.search(
         r"\b(?:unmatched|held|pending|unlinked|reconciled|linked|coverage|evidence|received)\b", text
     )
-    if not refers_to_groups and not refers_to_payments:
+    incoming_exclusion = bool(
+        re.fullmatch(
+            r"why (?:was|were|is|are) (?:the |my )?incoming payments? (?:excluded(?: from (?:verified )?spending)?|held|outside (?:verified )?spending)",
+            text.strip(" ?.!"),
+        )
+    )
+    if not refers_to_groups and not refers_to_payments and not incoming_exclusion:
         return None
-    snapshot = make_snapshot(session, workspace, include_reconciliation=bool(refers_to_payments))
+    if snapshot is None:
+        snapshot = make_snapshot(
+            session, workspace, include_reconciliation=bool(refers_to_payments or incoming_exclusion)
+        )
     result = {
         "answer": "",
         "action": "financial_query",
@@ -31,6 +40,42 @@ def extended_answer(session, workspace, question):
         "citations": [],
         "facts": None,
     }
+    if incoming_exclusion:
+        start, end = snapshot["period_start"], snapshot["period_end"]
+        records = [
+            payment
+            for payment in snapshot["reconciliation"]["payments"]
+            if payment["direction"] == "incoming"
+            and payment["status"] == "successful"
+            and (not start or payment["date"] and payment["date"] >= start)
+            and (not end or payment["date"] and payment["date"] <= end)
+        ]
+        source_rows = {
+            item["receipt_id"]: {
+                "id": item["receipt_id"],
+                "merchant": payment["merchant"] or item["filename"],
+                "date": payment["date"],
+                "amount": payment["amount"],
+            }
+            for payment in records[:20]
+            for item in payment["sources"]
+            if item["receipt_id"]
+        }
+        message = (
+            f"{len(records)} incoming payment record{'s' if len(records) != 1 else ''} in the workspace period "
+            "show money received. They stay in Reconciliation and are outside verified spending. "
+            "Verified refunds are accounted for through linked credit notes or refund receipts."
+            if records
+            else "Incoming payments are outside verified spending. No successful incoming payment record "
+            "was found in the current workspace period."
+        )
+        return {
+            **result,
+            "answer": message,
+            "citations": list(source_rows.values()),
+            "navigation": "reconciliation",
+            "facts": {"incoming_count": len(records)},
+        }
     if refers_to_payments:
         view = snapshot["reconciliation"]
         state = "linked" if re.search(r"\b(?:reconciled|linked|coverage|evidence)\b", text) else "unmatched"

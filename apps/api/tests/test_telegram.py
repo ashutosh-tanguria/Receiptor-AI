@@ -206,7 +206,7 @@ def test_polling_consumer_recovers_pairing_and_deduplicates_after_restart(tmp_pa
     with pytest.raises(KeyboardInterrupt):
         run(TelegramCapture(first_app.state.service, first_transport))
     assert first_transport.offsets == [None, 103]
-    assert len(first_transport.responses) == 1  # Upload acknowledgement uses the durable outbox.
+    assert len(first_transport.responses) == 1  # Pairing response only.
 
     restarted = create_app(settings, start_worker=False)
     with TestClient(restarted) as client:
@@ -218,7 +218,7 @@ def test_polling_consumer_recovers_pairing_and_deduplicates_after_restart(tmp_pa
         rows = client.get(f"{path}/analytics", headers=auth).json()["rows"]
         assert len(rows) == 1 and rows[0]["job"]["state"] == "queued"
         with restarted.state.service.db.session() as db:
-            assert db.query(TelegramNotification).one().channel == "uploads"
+            assert db.query(TelegramNotification).count() == 0
 
 
 def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatch):
@@ -250,12 +250,16 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
         pytest.skip("Tesseract and its language packs are required for the synthetic receipt checks")
     app = create_app(settings, start_worker=False)
     messages = []
+    jpg = io.BytesIO()
+    with Image.open(PNG) as image:
+        image.convert("RGB").save(jpg, format="JPEG", quality=50)
+    telegram_photo = jpg.getvalue()
 
     def remote(request):
         if request.url.path.endswith("/getFile"):
             return httpx.Response(200, json={"ok": True, "result": {"file_path": "photos/sample.jpg"}})
         if "/file/" in request.url.path:
-            return httpx.Response(200, content=PNG.read_bytes())
+            return httpx.Response(200, content=telegram_photo)
         messages.append(json.loads(request.read()))
         return httpx.Response(200, json={"ok": True, "result": {"message_id": len(messages)}})
 
@@ -355,7 +359,7 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
         snapshot = client.get(f"{path}/analytics", headers=auth).json()
         purchase = next(row for row in snapshot["rows"] if row["filename"] == "telegram-photo.jpg")
         assert purchase["inclusion"] == "verified"
-        duplicate = upload("copy.png", PNG.read_bytes())
+        duplicate = upload("copy.jpg", telegram_photo)
         process()
         assert detail(duplicate)["inclusion"] == "excluded"
 
@@ -421,6 +425,24 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
         }
         assert client.post(f"{path}/reconciliation", headers=auth, json=link).status_code == 200
         assert client.post(f"{path}/reconciliation", headers=auth, json=link).status_code == 409
+        gst = upload(
+            "marketplace-gst.png",
+            synthetic(
+                [
+                    "Birch Collective",
+                    "Tax Invoice",
+                    "Order Confirmed",
+                    "Date: 2026-12-06",
+                    "Taxable value: 1000.00",
+                    "CGST 9%: 90.00",
+                    "SGST 9%: 90.00",
+                    "Invoice Total Rs.1180.00",
+                ]
+            ),
+        )
+        process()
+        assert detail(gst)["inclusion"] == "verified"
+        assert detail(gst)["derived_tax"] == "180.00"
         refund = upload("refund.png", (fixtures / "refund.png").read_bytes())
         process()
         assert detail(refund)["inclusion"] == "verified"
@@ -482,34 +504,68 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
         while service.notifications.deliver(now):
             pass
         assert messages and all(message["chat_id"] == 1234 for message in messages)
-        assert len(messages) < 16  # Related events are combined in a bounded batch.
         assert all(
             "https://receiptor.example/" in json.dumps(message["reply_markup"]) for message in messages
         )
         assert all(auth["Authorization"].split()[-1] not in json.dumps(message) for message in messages)
         body = "\n".join(message["text"] for message in messages)
         for label in (
-            "Upload received · uncategorized.png",
-            "Upload received · telegram-photo.jpg",
-            "Document processing started",
-            "Processing completed",
-            "Automatically verified",
-            "Review required",
-            "Duplicate excluded",
-            "Payment evidence verified · Synthetic Sender · INR 5000.00 · incoming",
-            "Payment reconciled",
-            "Refund recorded",
-            "Shared expense allocated",
-            "Outstanding balance changed",
-            "Settlement recorded",
-            "Contribution recorded",
-            "Document processing retryable",
+            "EXPENSE VERIFIED",
+            "Category: Uncategorized",
+            "Total tax: Not established",
+            "REVIEW REQUIRED",
+            "DUPLICATE RECEIPT EXCLUDED",
+            "INCOMING PAYMENT RECORDED",
+            "PAYMENT RECONCILED",
+            "REFUND RECEIVED",
+            "SHARED EXPENSE ALLOCATED",
+            "Individual shares",
+            "Remaining group balance to settle: INR 0.00",
+            "SETTLEMENT COMPLETED",
+            "CONTRIBUTION RECORDED",
+            "PROCESSING FAILED",
+            "Retry processing",
         ):
             assert label in body, (label, body)
-        assert body.count("Upload received · uncategorized.png") == 1
-        assert body.count("Payment reconciled") == 1
-        assert body.count("Settlement recorded") == 1
-        assert client.get(f"{path}/analytics", headers=auth).json()["totals"]["verified"] == "545.00"
+        for routine in (
+            "Upload received",
+            "Document processing started",
+            "Processing completed",
+            "Source extraction saved",
+        ):
+            assert routine not in body
+        assert body.count("PAYMENT RECONCILED") == 1
+        assert body.count("SETTLEMENT COMPLETED") == 1
+        for receipt_id in (receipt, purchase["id"], duplicate, gst, refund):
+            outcome_messages = [
+                message
+                for message in messages
+                if receipt_id in json.dumps(message["reply_markup"])
+                and any(
+                    title in message["text"]
+                    for title in ("EXPENSE VERIFIED", "DUPLICATE RECEIPT EXCLUDED", "REFUND RECEIVED")
+                )
+            ]
+            assert len(outcome_messages) == 1
+            assert outcome_messages[0]["parse_mode"] == "HTML"
+            assert len(outcome_messages[0]["reply_markup"]["inline_keyboard"]) == 2
+        assert "CGST" in body and "SGST" in body
+
+        compound = client.post(
+            f"{path}/assistant/query",
+            headers=auth,
+            json={
+                "question": "How much did I spend in total, which merchant contributed the most, and why was the incoming payment excluded? And what will I earn next year?"
+            },
+        ).json()
+        assert compound["action"] == "compound"
+        assert "INR 1725.00" in compound["answer"]
+        assert "Birch Collective had the highest verified purchase spending" in compound["answer"]
+        assert "incoming payment record" in compound["answer"] and "Could not answer" in compound["answer"]
+        assert {receipt, purchase["id"], gst, refund, incoming} <= {
+            cite["id"] for cite in compound["citations"]
+        }
+        assert client.get(f"{path}/analytics", headers=auth).json()["totals"]["verified"] == "1725.00"
 
         for index, cmd in enumerate(
             ("/help", "/groups", "/balances", "/notifications", "/summary", "/pending"), 20
@@ -532,7 +588,7 @@ def test_notification_restart_quiet_hours_and_rate_limit(tmp_path):
     import time
     from datetime import UTC, datetime
 
-    from receiptor.db import TelegramBinding, TelegramPreference
+    from receiptor.db import TelegramBinding, TelegramPreference, Workspace
     from receiptor.notifications import (
         NotificationDelivery,
         enqueue_notification,
@@ -623,6 +679,11 @@ def test_notification_restart_quiet_hours_and_rate_limit(tmp_path):
             usage = session.query(TelegramNotification).filter_by(channel="usage").all()
             assert len(usage) == 2
             assert {"workspace", "global"} == {event.event_id.rsplit(":", 1)[-1] for event in usage}
+            budget = pool.budget_status(session, session.get(Workspace, workspace_id), datetime.now(UTC))
+            assert budget["used"] == 1 and budget["cap"] == 1
+            assert budget["service_limit_reached"]
+            assert budget["reset_at"].endswith("T00:00:00+00:00")
+            assert all("00:00 UTC" in event.payload["text"] for event in usage)
 
         pref_path = f"{path}/telegram/notifications"
         assert client.patch(pref_path, headers=auth, json={"quiet_start": "22:00"}).status_code == 422

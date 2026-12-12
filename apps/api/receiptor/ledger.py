@@ -207,6 +207,7 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
                 "merchant": value(receipt, "merchant"),
                 "document_kind": kind,
                 "source_type": "manual" if receipt.result.get("source") == "manual" else "document",
+                "extraction_source": receipt.result.get("source"),
                 "financial_ready": bool(financial_ready),
                 "date": date_value,
                 "currency": value(receipt, "currency"),

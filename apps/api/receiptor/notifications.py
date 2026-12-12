@@ -1,8 +1,10 @@
 """Workspace-scoped Telegram preferences and the transactional delivery outbox."""
 
+import logging
 import time
 from datetime import datetime, timedelta
 from datetime import time as clock_time
+from html import escape
 from typing import Literal
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -13,6 +15,9 @@ from sqlalchemy import select, update
 from .db import Counter, TelegramBinding, TelegramNotification, TelegramPreference, Workspace, uid
 from .schema import StrictModel
 
+LOG = logging.getLogger("receiptor")
+DIVIDER = "━━━━━━━━━━━━━━━━━━━━"
+ROUTINE = {"uploads", "started"}
 EVENT_TTL = 7 * 86400
 RETRY_DELAYS = (15, 60, 300)
 DELIVERY_LEASE = 45
@@ -21,7 +26,7 @@ COOLDOWN = "telegram_notification_cooldown"
 
 class NotificationPreferences(StrictModel):
     enabled: bool = True
-    uploads: bool = True
+    uploads: bool = False
     started: bool = False
     processing: bool = True
     financial: bool = True
@@ -93,18 +98,30 @@ def quiet_until(preferences, now):
 
 
 def channel_enabled(preferences, channel):
-    return preferences.enabled and (
-        preferences.summary != "off" if channel == "summary" else getattr(preferences, channel)
+    return (
+        channel not in ROUTINE
+        and preferences.enabled
+        and (preferences.summary != "off" if channel == "summary" else getattr(preferences, channel))
     )
 
 
 def enqueue_notification(
-    db, session, workspace_id, event_id, channel, message, *, receipt_id=None, section=None
+    db,
+    session,
+    workspace_id,
+    event_id,
+    channel,
+    message,
+    *,
+    receipt_id=None,
+    section=None,
+    receipt_label=None,
 ):
     binding = binding_for(session, workspace_id)
     if binding is None or not channel_enabled(preferences_for(session, workspace_id), channel):
         return
     now = int(time.time())
+    body, html = (message, False) if isinstance(message, str) else (render_outcome(*message), True)
     session.execute(
         db.insert(TelegramNotification)
         .values(
@@ -112,8 +129,14 @@ def enqueue_notification(
             event_id=event_id,
             binding_created=binding.created,
             channel=channel,
-            payload={"text": message[:550], "receipt_id": receipt_id, "section": section},
-            due_at=now if channel in ("uploads", "started") else now + 2,
+            payload={
+                "text": body,
+                "html": html,
+                "receipt_id": receipt_id,
+                "section": section,
+                "receipt_label": receipt_label,
+            },
+            due_at=now,
             expires=now + EVENT_TTL,
         )
         .on_conflict_do_nothing(
@@ -122,12 +145,88 @@ def enqueue_notification(
     )
 
 
+def outcome(title, details):
+    return title, details
+
+
+def render_outcome(title, details):
+    icon = {
+        "EXPENSE VERIFIED": "✅",
+        "REVIEW REQUIRED": "⚠️",
+        "PROCESSING FAILED": "⚠️",
+        "DUPLICATE RECEIPT EXCLUDED": "📎",
+        "AI USAGE LIMIT REACHED": "⚠️",
+    }.get(title, "🧾")
+    body = escape(details[:1800], quote=False)
+    for heading in ("Tax Breakdown", "Verification Status", "Attention Required"):
+        body = body.replace(f" {heading}\n", f" <b>{heading}</b>\n")
+    return f"{DIVIDER}\n\n{icon} <b>{escape(title)}</b>\n\n{body}\n\n{DIVIDER}"
+
+
+def money_text(currency, amount):
+    if amount is None:
+        return "Unknown"
+    if currency == "INR":
+        return f"₹{amount}"
+    return f"{currency} {amount}" if currency else f"{amount} (currency unknown)"
+
+
+def receipt_details(row, *, category=None, reporting_currency=None):
+    merchant = " ".join((row.get("merchant") or "Unknown").split())[:110]
+    currency = row.get("currency")
+    lines = [
+        f"🏪 Merchant: {merchant}",
+        f"💰 Amount: {money_text(currency, row.get('total'))}",
+    ]
+    if reporting_currency and currency != reporting_currency and row.get("converted") is not None:
+        lines.append(f"💱 Converted amount: {money_text(reporting_currency, row['converted'])}")
+    lines.append(f"📅 Date: {row.get('date') or 'Unknown'}")
+    if category:
+        lines.append(f"📁 Category: {category}")
+    return "\n".join(lines)
+
+
+def spending_status(row):
+    return {
+        "verified": "Included in verified spending. The issue below affects the breakdown.",
+        "outside_period": "Outside the workspace reporting period.",
+        "fx_pending": "Outside verified spending while historical FX is pending.",
+        "payment_held": "Outside verified spending. This document is held as payment evidence.",
+    }.get(row["inclusion"], "Outside verified spending until reviewed.")
+
+
+def review_details(row, fields, issues):
+    reasons = {
+        "TOTAL_MISMATCH": "Printed total: the available breakdown does not reconcile.",
+        "TAX_COMPONENT_MISMATCH": "Tax: the printed tax amount or components conflict.",
+        "DOCUMENT_KIND_REVIEW": "Document type: confirm whether this is an expense, refund or payment.",
+        "TOTAL_SEMANTICS_REVIEW": "Printed total: confirm whether this is the total, a payment or a balance.",
+    }
+    attention = []
+    if row["inclusion"] == "fx_pending":
+        attention.append("Historical FX: a supported rate is still pending.")
+    if row["inclusion"] == "possible_duplicate":
+        attention.append("Possible duplicate: compare the candidate receipt before counting this expense.")
+    if row["tax_evidence"] == "partial":
+        attention.append("Tax: one or more components are missing or unreadable.")
+    for flag in row["flags"]:
+        prefix, _, field = flag.partition("_")
+        field = field.lower()
+        reason = " ".join(fields.get(field, {}).get("reasons", []))
+        attention.append(
+            f"{field.title()}: {reason}"
+            if prefix in ("MISSING", "UNVERIFIED", "CONFLICT") and reason
+            else reasons.get(flag, flag.replace("_", " ").capitalize() + ".")
+        )
+    attention.extend(issue.replace("_", " ").capitalize() + "." for issue in issues)
+    if not attention:
+        attention.append("Confirm the payment direction, status and printed amount against the source.")
+    lines = "\n".join(f"• {line}" for line in list(dict.fromkeys(attention))[:5])
+    return f"{receipt_details(row)}\n\n🔍 Attention Required\n{lines}\n\n📌 Status: {spending_status(row)}"
+
+
 def receipt_summary(row):
-    merchant = " ".join((row.get("merchant") or row.get("filename") or "Receipt").split())[:110]
-    money = (
-        f"{row['currency']} {row['total']}" if row.get("currency") and row.get("total") is not None else ""
-    )
-    return " · ".join(part for part in (merchant, money) if part)
+    return receipt_details(row)
 
 
 def app_url(settings, *, receipt_id=None, section=None):
@@ -164,6 +263,19 @@ def schedule_summary(db, session, workspace, now):
 class NotificationDelivery:
     def __init__(self, db, settings, transport):
         self.db, self.settings, self.transport = db, settings, transport
+
+    def run(self, stop):
+        next_summary = 0
+        while not stop.is_set():
+            now = int(time.time())
+            try:
+                if now >= next_summary:
+                    next_summary = now + 30
+                    self.schedule(now)
+                self.deliver(now)
+            except Exception as exc:  # noqa: BLE001 - delivery errors cannot stall ingestion
+                LOG.warning("Telegram outbox paused (%s)", type(exc).__name__)
+            stop.wait(1.5)
 
     def schedule(self, now):
         with self.db.session(write=True) as session:
@@ -202,16 +314,8 @@ class NotificationDelivery:
             )
             if first is None:
                 return None
-            events = session.scalars(
-                select(TelegramNotification)
-                .where(*eligible, TelegramNotification.workspace_id == first.workspace_id)
-                .order_by(TelegramNotification.due_at, TelegramNotification.event_id)
-                .limit(6)
-                .with_for_update(skip_locked=True)
-            ).all()
             token = uid()
-            for event in events:
-                event.claim, event.state, event.due_at = token, "sending", now + DELIVERY_LEASE
+            first.claim, first.state, first.due_at = token, "sending", now + DELIVERY_LEASE
             return first.workspace_id, token
 
     def deliver(self, now=None):
@@ -248,6 +352,9 @@ class NotificationDelivery:
                     or binding.chat_id != binding.user_id
                     or binding.created != event.binding_created
                     or not channel_enabled(preferences, event.channel)
+                    or event.payload.get("text", "").startswith(
+                        ("Processing completed", "Source extraction saved")
+                    )
                 ):
                     event.state, event.payload = "cancelled", {}
                     continue
@@ -258,17 +365,29 @@ class NotificationDelivery:
                 active.append(event)
             if not active:
                 return True
-            destination = active[0].payload if len(active) == 1 else {}
-            url = app_url(
-                self.settings, receipt_id=destination.get("receipt_id"), section=destination.get("section")
-            )
-            messages = list(dict.fromkeys(event.payload["text"] for event in active))
-            buttons = (("Open receipt" if destination.get("receipt_id") else "Open Receiptor", url),)
+            destination = active[0].payload
+            receipt_id, section = destination.get("receipt_id"), destination.get("section")
+            buttons = (("Open Workspace", app_url(self.settings, section="Overview")),)
+            if receipt_id or section:
+                label = destination.get("receipt_label") or (
+                    "View Receipt" if receipt_id else f"Open {section}"
+                )
+                buttons = ((label, app_url(self.settings, receipt_id=receipt_id, section=section)), *buttons)
             failure = None
             try:
-                self.transport.deliver(Reply(binding.chat_id, "\n\n".join(messages), buttons=buttons))
+                self.transport.deliver(
+                    Reply(
+                        binding.chat_id,
+                        destination["text"],
+                        buttons=buttons,
+                        html=destination.get("html", False),
+                    )
+                )
             except TelegramDeliveryError as exc:
                 failure = exc
+                LOG.warning(
+                    "Telegram outbox send failed (%s, attempt %d)", exc.reason, active[0].attempts + 1
+                )
             for event in active:
                 event.attempts += 1
                 if failure is None:

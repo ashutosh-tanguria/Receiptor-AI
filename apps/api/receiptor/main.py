@@ -16,12 +16,11 @@ from sqlalchemy import func, select, text
 from starlette.datastructures import UploadFile
 from starlette.requests import ClientDisconnect
 
-from .assistant import PLANNER, answer, ground_plan, local_plan
+from .assistant import MAX_QUESTIONS, PLANNER, answer, ground_plan, local_plan, question_parts
 from .config import Settings
 from .db import (
     JOB_ATTEMPTS,
     Audit,
-    Counter,
     Database,
     Document,
     FXAttempt,
@@ -44,7 +43,7 @@ from .financial_queries import extended_answer
 from .fx import RETRY_DELAYS, fx_key
 from .group_routes import register_group_routes
 from .ledger import duplicate_candidates, make_snapshot, needed_rate, render_csv, rows_for
-from .notifications import NotificationDelivery, receipt_summary
+from .notifications import NotificationDelivery, outcome, receipt_details, spending_status
 from .payments import CSVInput, ReconcileInput, csv_payment_rows, public_reconciliation, visible_record
 from .providers import ProviderPool
 from .reports import render_pdf
@@ -131,8 +130,20 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
         if telegram_ready(config):
             service.notifications = NotificationDelivery(db, config, api.state.get_telegram_transport())
         worker = threading.Thread(target=service.run, name="receiptor-worker", daemon=True)
+        delivery_worker = (
+            threading.Thread(
+                target=service.notifications.run,
+                args=(service.stop,),
+                name="receiptor-telegram-outbox",
+                daemon=True,
+            )
+            if start_worker and service.notifications
+            else None
+        )
         if start_worker:
             worker.start()
+        if delivery_worker:
+            delivery_worker.start()
         try:
             yield
         finally:
@@ -140,7 +151,9 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             service.wake.set()
             if start_worker:
                 worker.join(timeout=2)
-            if transport is not None:
+            if delivery_worker:
+                delivery_worker.join(timeout=2)
+            if transport is not None and (not delivery_worker or not delivery_worker.is_alive()):
                 transport.http.close()
 
     api = FastAPI(
@@ -240,6 +253,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             "status": "ready",
             "ocr": ocr_installed(config),
             "ai_configured": bool(service.providers.routes()),
+            "ai_providers": service.providers.configured_providers(),
             "storage": "private_bucket" if service.storage.enabled else "local_database",
             "mode": "configured_live" if config.public_mode else "local",
             "telegram_notifications": service.notifications is not None,
@@ -534,15 +548,14 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 data={"receipt_id": body.receipt_id, "signature": expense["signature"] if expense else None},
             )
             session.add(event)
-            if body.action in ("link", "unlink"):
-                action = "Payment reconciled" if body.action == "link" else "Payment link removed"
+            if body.action == "link":
                 merchant = (expense or {}).get("merchant") or payment.get("merchant") or "Receipt"
                 service.notify(
                     session,
                     workspace.id,
                     f"payment:{event.revision}",
                     "reconciliation",
-                    f"{action} · {merchant} · {payment['currency']} {payment['amount']}",
+                    outcome("PAYMENT RECONCILED", f"{merchant} · {payment['currency']} {payment['amount']}"),
                     receipt_id=body.receipt_id,
                 )
             return {"revision": event.revision}
@@ -567,18 +580,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 )
             ]
             snapshot["usage"] = usages
-            day = datetime.now(UTC).date().isoformat()
-            workspace_cap = config.ai_workspace_call_cap
-            workspace_counter = session.get(Counter, f"ai:{workspace.id}:{day}")
-            global_counter = session.get(Counter, f"ai:global:{day}")
-            snapshot["call_budget"] = {
-                "used": workspace_counter.count if workspace_counter else 0,
-                "cap": workspace_cap,
-                "service_limit_reached": (
-                    (global_counter.count if global_counter else 0) >= config.ai_global_daily_call_cap
-                ),
-                "enabled": bool(service.providers.routes()) and not workspace.demo,
-            }
+            snapshot["call_budget"] = service.providers.budget_status(session, workspace, datetime.now(UTC))
+            snapshot["ai_providers"] = [] if workspace.demo else service.providers.configured_providers()
             return snapshot
 
     @api.get("/api/receipts/{receipt_id}")
@@ -764,7 +767,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                         workspace.id,
                         f"refund:{receipt.id}:{receipt.revision}",
                         "financial",
-                        f"Refund recorded · {receipt_summary(row)}",
+                        outcome("REFUND RECEIVED", receipt_details(row) + "\n\n" + spending_status(row)),
                         receipt_id=receipt.id,
                     )
             result = {"id": receipt.id, "revision": receipt.revision}
@@ -857,7 +860,10 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     workspace.id,
                     f"duplicate:{receipt.id}:{receipt.revision}",
                     "financial",
-                    f"Duplicate excluded · {receipt_summary(summary)}",
+                    outcome(
+                        "DUPLICATE RECEIPT EXCLUDED",
+                        receipt_details(summary) + "\n\nThis copy was excluded from verified spending.",
+                    ),
                     receipt_id=receipt.id,
                 )
             return {"id": receipt.id, "revision": receipt.revision}
@@ -896,11 +902,40 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
 
     @api.post("/api/workspaces/{workspace_id}/assistant/query")
     def query(workspace_id: str, body: Question, authorization: Auth = None):
+        parts = question_parts(body.question)
         with db.session() as session:
             workspace = owner(session, authorization, workspace_id)
+            if len(parts) > 1:
+                snapshot = make_snapshot(session, workspace, include_reconciliation=True)
+                results = [
+                    extended_answer(session, workspace, part, snapshot)
+                    or answer(local_plan(part), snapshot, "local")
+                    for part in parts[:MAX_QUESTIONS]
+                ]
+                notes = [
+                    result["answer"] if result["action"] != "unsupported" else f"Could not answer: {part}."
+                    for part, result in zip(parts, results, strict=False)
+                ]
+                if len(parts) > MAX_QUESTIONS:
+                    notes.append(
+                        f"Ask the remaining questions separately. Each request can include up to {MAX_QUESTIONS}."
+                    )
+                return {
+                    "answer": "\n".join(notes),
+                    "action": "compound",
+                    "interpretation": "local",
+                    "fingerprint": snapshot["fingerprint"],
+                    "facts": [result["facts"] for result in results],
+                    "citations": list(
+                        {cite["id"]: cite for result in results for cite in result["citations"]}.values()
+                    )[:100],
+                }
             extension = extended_answer(session, workspace, body.question)
             if extension is not None:
                 return extension
+            local = local_plan(body.question)
+            if local.action != "unsupported":
+                return answer(local, make_snapshot(session, workspace), "local")
         plan = None
         if not workspace.demo:
             plan, _ = service.providers.generate(

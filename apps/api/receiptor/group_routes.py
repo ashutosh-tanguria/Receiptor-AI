@@ -27,6 +27,7 @@ from .groups import (
     validate_transfer,
 )
 from .ledger import make_snapshot
+from .notifications import outcome
 
 Auth = Annotated[str | None, Header(alias="Authorization")]
 
@@ -65,27 +66,33 @@ def register_group_routes(api, service, owner, scoped, error):
         session.add(event)
         session.flush()
         _, _, updated, _, _ = get_group_data(session, group)
-        description = " · ".join(
-            part
-            for part in (
-                label,
-                group.name,
-                merchant,
-                f"{group.currency} {display(amount, group.currency)}" if amount is not None else None,
+        description = f"Group: {group.name}"
+        if merchant:
+            description += f"\nExpense: {merchant}"
+        if amount is not None:
+            description += f"\nAmount: {group.currency} {display(amount, group.currency)}"
+        if kind == "allocation":
+            names = {person["id"]: person["name"] for person in group.participants}
+            shares = data["after"]["shares"]
+            description += "\n\nIndividual shares\n" + "\n".join(
+                f"• {names[person]}: {group.currency} {display(value, group.currency)}"
+                for person, value in shares.items()
             )
-            if part
-        )
-        if any(balance["net"] != updated[person]["net"] for person, balance in balances.items()):
+        if kind == "settlement" and data.get("status") == "confirmed":
+            label = "Settlement completed"
+        if (
+            kind == "settlement"
+            or label == "Settlement completed"
+            or any(balance["net"] != updated[person]["net"] for person, balance in balances.items())
+        ):
             outstanding = sum(item["amount"] for item in suggestions(updated))
-            description += (
-                f"\nOutstanding balance changed · {group.currency} {display(outstanding, group.currency)}"
-            )
+            description += f"\nRemaining group balance to settle: {group.currency} {display(outstanding, group.currency)}"
         service.notify(
             session,
             group.workspace_id,
             f"group:{group.id}:{group.revision}",
             "shared",
-            description,
+            outcome(label.upper(), description),
             section="Groups",
         )
         return {"revision": group.revision}
@@ -286,7 +293,11 @@ def register_group_routes(api, service, owner, scoped, error):
                     "The transfer was reversed or the contributed funds have already been used",
                 )
             verb = "confirmed" if body.action == "confirm" else "reversed"
-            label = f"{transfer['kind'].replace('_', ' ').capitalize()} {verb}"
+            label = (
+                "Settlement completed"
+                if transfer["kind"] == "settlement" and body.action == "confirm"
+                else f"{transfer['kind'].replace('_', ' ').capitalize()} {verb}"
+            )
             return record_event(
                 session,
                 group,

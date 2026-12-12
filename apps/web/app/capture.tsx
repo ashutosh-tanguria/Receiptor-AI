@@ -14,9 +14,7 @@ type Preferences = {
 type Connection = {available: boolean; connected: boolean; connected_at: string | null; mode: string | null; preferences?: Preferences};
 type Pairing = {url: string; expires: number};
 const notificationOptions = [
-  ["uploads", "Upload acknowledgements"],
-  ["started", "Processing started"],
-  ["processing", "Processing results and failures"],
+  ["processing", "Processing failures"],
   ["financial", "Automatic verification, refunds and duplicates"],
   ["review", "Review required"],
   ["reconciliation", "Payment reconciliation"],

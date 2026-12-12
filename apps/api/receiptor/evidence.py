@@ -27,6 +27,11 @@ INVOICE = (
 MONEY_FIELDS = (*LABELS, "tax")
 RISKY_TOTAL = r"\b(?:savings|discount|paid|balance|due|cashback|vat|tva|iva|igst|cgst|sgst|utgst|cess|gst|tax|before|change|items|quantity)\b"
 SYMBOLS = {"₹": "INR", "€": "EUR", "£": "GBP"}
+INR_PREFIX = re.compile(r"(?<!\w)(?:inr|rs\.?)\s*(?=[+−-]?\s*\d)", re.IGNORECASE)
+PAYMENT_METHOD = re.compile(
+    r"^(?:payment (?:method|mode)|paid (?:by|via|with))\s*[:=]?\s*"
+    r"(upi|cash|credit card|debit card|card|bank transfer|net banking)(?:\b|$)"
+)
 PAYMENT_AMOUNT_LABEL = re.compile(
     r"^(?:amount(?: paid| received| sent| credited| debited)?|payment amount|transfer amount|"
     r"refund amount|total paid)(?:\s*[:=]\s*|\s+)",
@@ -90,7 +95,7 @@ def money_currency(text: str) -> str | None:
         if code != "ALL" and exponent(code) is not None
     }
     codes.update(code for symbol, code in SYMBOLS.items() if symbol in text)
-    if re.search(r"(?<!\w)rs\.?\s*(?=\d)|(?<=\d)\s+rs\.?\s*$", text, re.IGNORECASE):
+    if INR_PREFIX.search(text) or re.search(r"(?<=\d)\s+rs\.?\s*$", text, re.IGNORECASE):
         codes.add("INR")
     return next(iter(codes)) if len(codes) == 1 else None
 
@@ -204,7 +209,7 @@ def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
                     continue  # Payment evidence uses its own labels and standalone amount layout.
             # Percentages identify tax rates, not tax amounts.
             residual = re.sub(r"\(?\s*\d+(?:[.,]\d+)?\s*%\s*\)?", " ", residual)
-            tokens = AMOUNT.findall(residual)
+            tokens = AMOUNT.findall(INR_PREFIX.sub(" ", residual))
             if len(tokens) == 1 and (value := parse_amount(tokens[0], currency)) is not None:
                 found[field].append((value, line))
         if (re.search(DATE_LABEL, text) or payment and re.match(r"^(?:on\s+)?\d", text)) and (
@@ -238,6 +243,19 @@ def good_line(line: dict) -> bool:
     return line["kind"] == "pdf_text" or line.get("score", 0) >= 65
 
 
+def source_payment_method(lines: list[dict]) -> str | None:
+    methods = {
+        match[1]
+        for line in lines
+        if good_line(line)
+        if (match := PAYMENT_METHOD.match(simplify(line["text"])))
+    }
+    if len(methods) == 1:
+        method = methods.pop()
+        return method.upper() if method == "upi" else method.title()
+    return None
+
+
 def source_payment_kind(lines: list[dict]) -> str | None:
     text = {simplify(line["text"]) for line in lines if good_line(line)}
     if (
@@ -245,7 +263,10 @@ def source_payment_kind(lines: list[dict]) -> str | None:
         or sum(bool(HISTORY_ROW.search(line) and AMOUNT.search(line)) for line in text) >= 2
     ):
         return "history"
-    if any(ORDER_HEADING.match(line) for line in text):
+    invoice_title = any(re.match(r"^tax invoice\b|^invoice (?:no|number)\b", line) for line in text)
+    if any(ORDER_HEADING.match(line) for line in text) and (
+        not invoice_title or any(re.match(r"^order cancelle?d\b", line) for line in text)
+    ):
         return "order_confirmation"
     payment_heading = any(PAYMENT_HEADING.match(line) for line in text)
     reference = any(

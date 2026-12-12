@@ -6,6 +6,15 @@ from decimal import Decimal
 from .finance import rounded
 from .schema import QueryPlan, iso_date
 
+MAX_QUESTIONS = 4
+QUESTION_START = (
+    r"(?:how|what|which|why|when|where|who|show|list|explain|compare|tell|calculate|identify|give|predict)\b"
+)
+CLAUSE_SPLIT = re.compile(
+    rf"\?\s*|;\s*|,\s*(?:and\s+)?(?={QUESTION_START})|\s+and\s+(?={QUESTION_START})",
+    re.IGNORECASE,
+)
+
 ALIASES = {
     "food": "food|dining|meals|restaurants",
     "travel": "travel|transport|transit",
@@ -23,8 +32,18 @@ contains a filter the schema cannot represent or asks for all spending in an uns
 return unsupported. For an explicit merchant, use its exact phrase. Use only ISO dates."""
 
 
+def question_parts(question: str) -> list[str]:
+    return [part.strip() for part in CLAUSE_SPLIT.split(question) if part.strip()]
+
+
 def local_plan(question: str) -> QueryPlan:
     text = question.lower().strip(" ?.!")
+    text = re.sub(r"\bspend in total\b", "spend overall", text)
+    if re.fullmatch(
+        r"(?:which|what) merchant (?:contributed the most|had the (?:highest|most) spending|did i spend the most (?:at|with))",
+        text,
+    ):
+        return QueryPlan(action="top_merchant")
     if re.fullmatch(
         r"(?:show|list|which|what are)(?: me)? (?:my |the )?(?:flagged receipts|receipts (?:need|that need) review)",
         text,
@@ -88,7 +107,7 @@ def ground_plan(question: str, plan: QueryPlan) -> QueryPlan:
         and not dates
     ):
         return unsupported
-    return plan
+    return unsupported if plan.action == "top_merchant" else plan
 
 
 def subset(plan: QueryPlan, source: list[dict], start: str | None, end: str | None) -> list[dict]:
@@ -120,6 +139,25 @@ def answer(plan: QueryPlan, snapshot: dict, interpretation: str) -> dict:
             **base,
             "answer": "I couldn’t map that to a supported ledger question. Try asking for total "
             "spending, a category such as food or travel, exchange rates, or receipts that need review.",
+        }
+    if plan.action == "top_merchant":
+        merchants = snapshot["dashboard"]["merchants"]
+        if not merchants:
+            return {**base, "answer": "There are no verified purchases in the current workspace period."}
+        amount = merchants[0]["amount"]
+        leaders = [merchant for merchant in merchants if merchant["amount"] == amount]
+        ids = {receipt_id for merchant in leaders for receipt_id in merchant["receipt_ids"]}
+        labels = ", ".join(merchant["label"] for merchant in leaders)
+        return {
+            **base,
+            "answer": f"{labels} had the highest verified purchase spending at {currency} {amount}"
+            f"{' each' if len(leaders) > 1 else ''} in the workspace period. This ranking uses purchases before refunds.",
+            "facts": {
+                "amount": amount,
+                "currency": currency,
+                "merchants": [merchant["label"] for merchant in leaders],
+            },
+            "citations": citations([row for row in snapshot["rows"] if row["id"] in ids]),
         }
     start = max(filter(None, (plan.start, snapshot["period_start"])), default=None)
     end = min(filter(None, (plan.end, snapshot["period_end"])), default=None)
@@ -188,16 +226,20 @@ def answer(plan: QueryPlan, snapshot: dict, interpretation: str) -> dict:
             "start": start,
             "end": end,
         },
-        "citations": [
-            {
-                "id": row["id"],
-                "merchant": row["merchant"] or row["filename"],
-                "date": row["date"],
-                "amount": row["converted"],
-                "inclusion": row["inclusion"],
-                "rate": row["fx"]["rate"] if row["fx"] else None,
-                "rate_date": row["fx"]["observed_date"] if row["fx"] else None,
-            }
-            for row in cited[:100]
-        ],
+        "citations": citations(cited),
     }
+
+
+def citations(rows):
+    return [
+        {
+            "id": row["id"],
+            "merchant": row["merchant"] or row["filename"],
+            "date": row["date"],
+            "amount": row["converted"],
+            "inclusion": row["inclusion"],
+            "rate": row["fx"]["rate"] if row["fx"] else None,
+            "rate_date": row["fx"]["observed_date"] if row["fx"] else None,
+        }
+        for row in rows[:100]
+    ]

@@ -110,7 +110,7 @@ function Conversation({send, history, busy, open, navigate}: {
           <button className="button secondary small" disabled={busy} key={question} onClick={() => send(question)}>{question} <ArrowUpRight size={13}/></button>)}</div></div>}
       {history.map(({question, answer}, index) => <article key={index} className="chat-turn">
         <p className="chat-question">{question}</p>
-        <div className="chat-answer"><p>{answer.answer}</p>
+        <div className="chat-answer">{answer.answer.split("\n").map((line, index) => <p key={index}>{line}</p>)}
           {!!answer.citations.length && <div className="citation-grid">{answer.citations.map(cite => <button key={cite.id} className="citation" onClick={() => open(cite.id)}>
             <span>{cite.merchant}</span><small>{cite.date || "Date unknown"}{cite.rate_date ? ` · FX ${cite.rate} on ${cite.rate_date}` : ""}</small><ArrowUpRight size={14}/></button>)}</div>}
           {answer.navigation && <button className="text-button" onClick={() => navigate(answer.navigation!, answer.group_id)}>{answer.navigation === "groups" ? "Open group balances" : "Open reconciliation"} <ArrowUpRight size={14}/></button>}
@@ -388,7 +388,17 @@ function App() {
   }
 
   if (!work) return <Landing sharedInfo={capture.shared ? "A shared receipt is ready. Start a workspace to review and upload it." : capture.shareError || (capture.offline ? "You’re offline. Reconnect to open a workspace." : "")} onStart={demo => void start(demo)} waiting={loading} error={notice}/>;
-  const mode = work.demo ? "Synthetic demo · OCR" : backend?.ai_configured ? "AI routes configured" : backend ? "Local OCR" : "Connecting";
+  const providers = snapshot?.ai_providers ?? backend?.ai_providers ?? [];
+  const lastExtract = snapshot?.usage.slice().reverse().find(call => call.purpose === "extract" && call.status === "ok");
+  const fallback = snapshot?.rows.some(row => row.extraction_source === "ocr" && !!row.job.error);
+  const mode = work.demo ? "Synthetic demo · OCR" :
+    providers.length ? `AI configured · ${providers.join(", ")}` :
+    lastExtract ? `Recorded AI · ${lastExtract.provider}` :
+    backend?.ai_configured ? "AI configured" : backend || snapshot ? "OCR available" : "Connecting";
+  const budget = snapshot?.call_budget;
+  const aiDetail = budget?.enabled && (budget.service_limit_reached || budget.used >= budget.cap) ? "Daily AI quota reached" :
+    lastExtract ? `Used ${lastExtract.provider}${fallback ? " · OCR fallback also recorded" : ""}` :
+    fallback ? "OCR fallback recorded" : undefined;
   const pending = snapshot?.counts.processing ?? 0;
   const open = (id: string, evidence?: string) => {setFocusEvidence(evidence); void loadReceipt(id);};
   const drill = (point: Point, context: string) => {
@@ -407,7 +417,7 @@ function App() {
       <div className="sidebar-bottom">
         <button onClick={() => {setMenu(false);setModal("settings");}}><SettingsIcon size={17}/> Settings</button>
         <button onClick={() => {setMenu(false);setModal("new");}}><Plus size={17}/> {work.demo ? "Start your own workspace" : "Open another workspace"}</button>
-        <div className="sidebar-mode"><span className="signal-dot"/>{mode}</div>
+        <div className="sidebar-mode"><span className="signal-dot"/><div>{mode}{aiDetail && <div>{aiDetail}</div>}</div></div>
       </div>
     </aside>
     <main className="app-main">

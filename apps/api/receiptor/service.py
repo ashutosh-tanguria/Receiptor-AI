@@ -3,6 +3,7 @@ import logging
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -28,9 +29,10 @@ from .db import (
     timestamp,
 )
 from .documents import DocumentError, clean_filename, inspect_document, prepare
+from .evidence import source_payment_method
 from .fx import RETRY_DELAYS, fx_key, resolve_fx
 from .ledger import POLICY, document_kind, make_snapshot, needed_rate
-from .notifications import enqueue_notification, receipt_summary
+from .notifications import enqueue_notification, money_text, outcome, receipt_details, review_details
 from .payments import extract_document
 from .pipeline import DocumentRuntime, build_graph
 from .providers import ProviderPool
@@ -104,7 +106,7 @@ class Service:
                     .where(Document.workspace_id == owner.id, Document.request_key.is_not(None))
                 )
             }
-        results, accepted = [], []
+        results = []
         for index, (filename, payload) in enumerate(files):
             name = clean_filename(filename)
             try:
@@ -160,8 +162,6 @@ class Service:
                         )
                     session.add(job)
                     session.flush()
-                    if not manual:
-                        accepted.append((receipt.id, job.id, name))
                     count += 1
                     total_bytes += len(payload)
                     global_count += 1
@@ -177,18 +177,6 @@ class Service:
                 )
             except DocumentError as exc:
                 results.append({"name": name, "error": str(exc)})
-        if accepted:
-            receipt_id, job_id, filename = accepted[0]
-            label = filename if len(accepted) == 1 else f"{len(accepted)} documents"
-            self.notify(
-                session,
-                owner.id,
-                f"upload:{job_id}",
-                "uploads",
-                f"Upload received · {label} · queued",
-                receipt_id=receipt_id if len(accepted) == 1 else None,
-                section="Inbox",
-            )
         return results
 
     def notify(self, session, workspace_id, event_id, channel, message, **target):
@@ -199,119 +187,72 @@ class Service:
         session.flush()
         snapshot = make_snapshot(session, workspace)
         row = next(row for row in snapshot["rows"] if row["id"] == receipt.id)
-        key = f"job:{job.id}:{job.attempt}"
-        target = {"receipt_id": receipt.id}
-        label = receipt_summary(row)
-        inclusion = row["inclusion"]
-        exact_duplicate = any(candidate["reason"] == "exact" for candidate in row["duplicates"])
+        event_id = f"job:{job.id}:{job.attempt}:outcome"
         evidence = {field: receipt.fields[field]["evidence_ref"] for field in CORE}
-        verified_source = row["financial_ready"] and all(evidence.values())
-        record = None
-        if row["document_kind"] in ("payment", "history") and not exact_duplicate:
-            records = extract_document(receipt, document, row["document_kind"])
-            if row["document_kind"] == "payment" and records:
-                record = records[0]
-                if record["currency"] and record["amount"]:
-                    label = receipt_summary(
-                        {
-                            "merchant": record["merchant"],
-                            "filename": document.name,
-                            "currency": record["currency"],
-                            "total": record["amount"],
-                        }
-                    )
-                label += f" · {record['direction']} · {record['status']}"
-            payment_verified = bool(
-                records
-                and row.get("payment_evidence") == "supported"
-                and all(
-                    not payment["issues"]
-                    and payment["status"] in ("successful", "refunded")
-                    and (
-                        row["document_kind"] == "history"
-                        or all(evidence[field] for field in ("total", "currency", "date"))
-                    )
-                    for payment in records
-                )
+        source_backed = row["financial_ready"] and all(evidence.values())
+        kind = row["document_kind"]
+        records = extract_document(receipt, document, kind) if kind in ("payment", "history") else []
+
+        if any(candidate["reason"] == "exact" for candidate in row["duplicates"]):
+            title, channel = "DUPLICATE RECEIPT EXCLUDED", "financial"
+            details = receipt_details(row) + "\n\nThis copy was excluded from verified spending."
+        elif (
+            records
+            and row.get("payment_evidence") == "supported"
+            and all(
+                not payment["issues"] and payment["status"] in ("successful", "refunded", "pending", "failed")
+                for payment in records
             )
-            if payment_verified:
-                self._audit_automatic(
-                    session,
-                    receipt,
-                    [
-                        "Amount, currency, date, direction and status matched the source.",
-                        "Payment evidence stays outside outgoing spending.",
-                    ],
-                    {payment["id"]: payment["evidence"] for payment in records},
-                )
-                self.notify(
-                    session,
-                    workspace.id,
-                    f"{key}:verified",
-                    "financial",
-                    f"Payment evidence verified · {label} · outside spending",
-                    **target,
-                )
-            elif row.get("payment_evidence") == "review":
-                self.notify(
-                    session,
-                    workspace.id,
-                    f"{key}:review",
-                    "review",
-                    f"Payment evidence needs review · {label}",
-                    **target,
-                )
-        if job.error:
-            code = job.error.replace("_", " ")
-            outcome = "Source extraction saved" if job.state == "done" else f"Processing {job.state}"
-            self.notify(
-                session,
-                workspace.id,
-                f"{key}:failure",
-                "processing",
-                f"{outcome} · {label} · provider or document issue ({code})",
-                **target,
-            )
-        else:
-            self.notify(
-                session,
-                workspace.id,
-                f"{key}:complete",
-                "processing",
-                f"Processing completed · {label}",
-                **target,
-            )
-        if exact_duplicate:
-            self.notify(
-                session,
-                workspace.id,
-                f"{key}:duplicate",
-                "financial",
-                f"Duplicate excluded · {label}",
-                **target,
-            )
-        elif verified_source and row["fx"]:
-            self.record_automatic_receipt(session, receipt, row)
-        elif inclusion in ("provisional", "unknown", "possible_duplicate", "fx_pending") or (
-            row["document_kind"] not in ("payment", "history", "order_confirmation") and row["flags"]
+            and (kind == "history" or all(evidence[field] for field in ("total", "currency", "date")))
         ):
-            reasons = {
-                "fx_pending": "historical rate pending",
-                "possible_duplicate": "possible duplicate",
-            }
-            reason = reasons.get(inclusion) or ", ".join(
-                flag.lower().replace("_", " ") for flag in row["flags"][:3]
-            )
-            self.notify(
+            self._audit_automatic(
                 session,
-                workspace.id,
-                f"{key}:review",
-                "review",
-                f"Review required · {label}" + (f" · {reason}" if reason else ""),
-                **target,
+                receipt,
+                ["Payment fields matched the source. Payment evidence stays outside outgoing spending."],
+                {payment["id"]: payment["evidence"] for payment in records},
             )
-        if verified_source and not row["fx"]:
-            receipt.result = {**receipt.result, "awaiting_automatic_fx": True}
+            channel = "financial"
+            if kind == "payment":
+                record = records[0]
+                title = (
+                    "PAYMENT PENDING"
+                    if record["status"] == "pending"
+                    else "PAYMENT FAILED"
+                    if record["status"] == "failed"
+                    else "REFUND RECEIVED"
+                    if record["status"] == "refunded" and record["direction"] == "incoming"
+                    else "INCOMING PAYMENT RECORDED"
+                    if record["direction"] == "incoming"
+                    else "PAYMENT EVIDENCE RECORDED"
+                )
+                details = receipt_details({**record, "total": record["amount"]})
+            else:
+                title = "PAYMENT HISTORY RECORDED"
+                details = f"{len(records)} source-supported transactions"
+            details += "\n\nSaved as payment evidence. Outside verified spending. Open Reconciliation to review matches."
+        elif source_backed and row["fx"] and not row["needs_review"]:
+            self.record_automatic_receipt(session, receipt, row, snapshot=snapshot, event_id=event_id)
+            return
+        elif job.state in ("failed", "retryable") and not any(evidence.values()):
+            self._notify_failure(session, job)
+            return
+        else:
+            if source_backed and row["fx"]:
+                self.record_automatic_receipt(session, receipt, row)
+            elif source_backed:
+                receipt.result = {**receipt.result, "awaiting_automatic_fx": True}
+            issues = [issue for record in records for issue in record["issues"]]
+            title, channel = "REVIEW REQUIRED", "review"
+            details = review_details(row, receipt.fields, issues)
+        self.notify(
+            session,
+            workspace.id,
+            event_id,
+            channel,
+            outcome(title, details),
+            receipt_id=receipt.id,
+            receipt_label="Review Receipt" if channel == "review" else "View Receipt",
+        )
 
     def _audit_automatic(self, session, receipt, reasons, evidence):
         session.add(
@@ -324,43 +265,69 @@ class Service:
             )
         )
 
-    def record_automatic_receipt(self, session, receipt, row, *, notify=True):
-        reasons = [
-            "Merchant, date, total and currency matched independent document evidence.",
-            "Printed arithmetic reconciled."
-            if row["arithmetic"] == "pass"
-            else "The printed total had no detected financial conflict. A complete arithmetic breakdown was unavailable.",
-            "Duplicate checks and historical FX requirements passed.",
-        ]
+    def record_automatic_receipt(self, session, receipt, row, *, snapshot=None, event_id=None):
         self._audit_automatic(
-            session, receipt, reasons, {field: receipt.fields[field]["evidence_ref"] for field in CORE}
+            session,
+            receipt,
+            [
+                "Merchant, date, total and currency matched independent document evidence.",
+                "Printed arithmetic reconciled."
+                if row["arithmetic"] == "pass"
+                else "The printed total had no detected financial conflict. A complete arithmetic breakdown was unavailable.",
+                "Duplicate checks and historical FX requirements passed.",
+            ],
+            {field: receipt.fields[field]["evidence_ref"] for field in CORE},
         )
-        if not notify:
+        if snapshot is None:
             return
         category = receipt.fields.get("category", {})
-        label = (
-            "Uncategorized" if not category.get("value") else f"{category['value'].capitalize()} (inferred)"
+        label = (category.get("value") or "Uncategorized").capitalize()
+        if category.get("value") and category.get("source_kind") != "human":
+            label += " (inferred)"
+        details = receipt_details(row, category=label, reporting_currency=snapshot["currency"])
+        payment = source_payment_method(receipt.evidence)
+        if payment:
+            details += f"\n💳 Payment method: {payment}"
+        tax = receipt.result.get("tax_summary", {})
+        lines = ["\n🧾 Tax Breakdown"]
+        for label in ("cgst", "sgst", "igst", "utgst", "gst", "vat", "sales tax", "cess"):
+            amounts = [
+                Decimal(part["amount"])
+                for part in tax.get("components", [])
+                if part["label"] == label
+                and part.get("status") in ("supported", "confirmed")
+                and part.get("amount") is not None
+            ]
+            if amounts:
+                lines.append(f"{label.upper()}: {money_text(row['currency'], format(sum(amounts), 'f'))}")
+        effective = tax.get("effective")
+        lines += [
+            f"Total tax: {money_text(row['currency'], effective) if effective is not None else 'Not established'}"
+        ]
+        details += "\n" + "\n".join(lines)
+        verified = row["inclusion"] == "verified"
+        refund = row["document_kind"] == "refund"
+        status = (
+            (
+                "Automatically verified and applied to your expense ledger."
+                if refund
+                else "Automatically verified and added to your expense ledger."
+            )
+            if verified
+            else "Automatically verified. This record falls outside the workspace reporting period."
         )
-        event_id = f"receipt:{receipt.id}:{receipt.revision}"
-        suffix = " · outside reporting period" if row["inclusion"] == "outside_period" else ""
-        tax = row["tax_evidence"].replace("_", " ")
+        details += (
+            f"\n\n🔍 Verification Status\n{status}"
+            f"\n\n📊 Total verified spending: {money_text(snapshot['currency'], snapshot['totals']['verified'])}"
+        )
         self.notify(
             session,
             receipt.workspace_id,
-            f"{event_id}:verified",
+            event_id,
             "financial",
-            f"Automatically verified · {receipt_summary(row)} · {label} · tax {tax}{suffix}",
+            outcome("REFUND RECEIVED" if refund else "EXPENSE VERIFIED", details),
             receipt_id=receipt.id,
         )
-        if row["document_kind"] == "refund":
-            self.notify(
-                session,
-                receipt.workspace_id,
-                f"{event_id}:refund",
-                "financial",
-                f"Refund recorded · {receipt_summary(row)}{suffix}",
-                receipt_id=receipt.id,
-            )
 
     def _source(self, job_id: str, token: str):
         with self.db.session(write=True) as session:
@@ -489,14 +456,7 @@ class Service:
                         else ("document_processing_error")
                     )
                     job.claim_token = None
-                    self.notify(
-                        session,
-                        job.workspace_id,
-                        f"job:{job.id}:{job.attempt}:failure",
-                        "processing",
-                        f"Document processing {job.state} · {job.error.replace('_', ' ')}",
-                        receipt_id=job.receipt_id,
-                    )
+                    self._notify_failure(session, job)
 
     def cleanup(self):
         now = datetime.now(UTC)
@@ -606,34 +566,17 @@ class Service:
                     if result != receipt.result:
                         receipt.result = result
                     if accepted and row["fx"]:
-                        self.record_automatic_receipt(
-                            session, receipt, row, notify=not result.get("legacy_category_checked")
-                        )
+                        self.record_automatic_receipt(session, receipt, row)
 
     def run(self):
-        next_cleanup = next_fx = next_delivery = next_summary = 0.0
+        next_cleanup = next_fx = 0.0
         while not self.stop.is_set():
             try:
                 if time.monotonic() >= next_cleanup:
                     next_cleanup = time.monotonic() + 30
                     self.cleanup()
-                if self.notifications and time.monotonic() >= next_delivery:
-                    now = int(time.time())
-                    next_delivery = time.monotonic() + 1.5
-                    try:
-                        if time.monotonic() >= next_summary:
-                            next_summary = time.monotonic() + 30
-                            self.notifications.schedule(now)
-                        self.notifications.deliver(now)
-                    except Exception as exc:  # noqa: BLE001 - delivery cannot stall document processing
-                        LOG.warning("Telegram delivery paused (%s)", type(exc).__name__)
                 job = self.db.claim(self._notify_job_transition if self.notifications else None)
                 if job:
-                    if self.notifications:
-                        try:
-                            self.notifications.deliver()
-                        except Exception as exc:  # noqa: BLE001
-                            LOG.warning("Telegram delivery paused (%s)", type(exc).__name__)
                     self.process(*job)
                     continue
                 if time.monotonic() >= next_fx:
@@ -646,20 +589,26 @@ class Service:
             self.wake.clear()
 
     def _notify_job_transition(self, session, job):
-        if job.state == "processing":
-            stage, channel, label = "started", "started", "Document processing started"
-        else:
-            stage, channel, label = (
-                "failure",
-                "processing",
-                "Document processing failed · retry limit reached",
-            )
+        if job.state == "failed":
+            self._notify_failure(session, job)
+
+    def _notify_failure(self, session, job):
+        reason = {
+            "private_storage_unavailable": "Private storage was temporarily unavailable.",
+            "no_readable_ocr": "The source text could not be read.",
+            "lease_expired": "Processing was interrupted and the retry limit was reached.",
+        }.get(job.error, "The available extraction routes could not read this source.")
+        retry = (
+            "Open the receipt and select Retry processing. If text is unclear, upload a sharper original or PDF."
+            if job.state == "retryable"
+            else "Upload a sharper original or PDF, or enter the expense manually from the workspace."
+        )
         self.notify(
             session,
             job.workspace_id,
-            f"job:{job.id}:{job.attempt}:{stage}",
-            channel,
-            label,
+            f"job:{job.id}:{job.attempt}:outcome",
+            "processing",
+            outcome("PROCESSING FAILED", f"{reason}\n{retry}\n\nOutside verified spending."),
             receipt_id=job.receipt_id,
         )
 

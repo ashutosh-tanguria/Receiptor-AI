@@ -15,9 +15,9 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 
 from .config import Settings
-from .db import Database, Receipt, Usage, Workspace
+from .db import Counter, Database, Receipt, Usage, Workspace
 from .documents import Page
-from .notifications import enqueue_notification
+from .notifications import enqueue_notification, outcome
 
 SchemaType = TypeVar("SchemaType", bound=BaseModel)
 GEMINI_MODELS = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -210,6 +210,27 @@ class ProviderPool:
         except (KeyError, InvalidOperation, TypeError, AttributeError):
             return "model_capability_unconfirmed"
 
+    @staticmethod
+    def daily_window(now):
+        next_day = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        return now.date().isoformat(), next_day
+
+    def budget_status(self, session, workspace, now):
+        day, reset = self.daily_window(now)
+        workspace_counter = session.get(Counter, f"ai:{workspace.id}:{day}")
+        global_counter = session.get(Counter, f"ai:global:{day}")
+        return {
+            "used": workspace_counter.count if workspace_counter else 0,
+            "cap": self.settings.ai_workspace_call_cap,
+            "service_limit_reached": (global_counter.count if global_counter else 0)
+            >= self.settings.ai_global_daily_call_cap,
+            "reset_at": reset.isoformat(),
+            "enabled": bool(self.routes()) and not workspace.demo,
+        }
+
+    def configured_providers(self):
+        return list(dict.fromkeys(route.provider for route in self.routes()))
+
     def _reserve(self, workspace: str, receipt: str | None, route: Route, purpose: str) -> str | None:
         now = datetime.now(UTC)
         expires = int((now + timedelta(days=2)).timestamp())
@@ -225,7 +246,7 @@ class ProviderPool:
                 select(Usage.id).where(Usage.receipt_id == receipt, Usage.purpose == "verify").limit(1)
             ):
                 return None
-            day = now.date().isoformat()
+            day, reset = self.daily_window(now)
             limit_scope = "global"
             try:
                 with session.begin_nested():
@@ -255,7 +276,11 @@ class ProviderPool:
                         workspace,
                         f"ai:{day}:{limit_scope}",
                         "usage",
-                        f"{limit_scope.capitalize()} daily AI usage limit reached. Source-only processing and reports remain available.",
+                        outcome(
+                            "AI USAGE LIMIT REACHED",
+                            f"{'Service' if limit_scope == 'global' else 'Workspace'} daily AI quota reached. "
+                            f"Resets {reset:%Y-%m-%d %H:%M UTC}. Source-only processing and reports remain available.",
+                        ),
                         section="Capture",
                     )
                 return None
@@ -389,7 +414,13 @@ class ProviderPool:
                     return None, error
                 reservation = self._reserve(workspace, receipt, route, purpose)
                 if reservation is None:
-                    return None, "budget_or_verification_used"
+                    with self.db.session() as session:
+                        owner = session.get(Workspace, workspace)
+                        if owner and not owner.deleting:
+                            budget = self.budget_status(session, owner, datetime.now(UTC))
+                            if budget["service_limit_reached"] or budget["used"] >= budget["cap"]:
+                                return None, "ai_daily_quota"
+                    return None, "verification_allowance_used" if purpose == "verify" else "ai_unavailable"
                 calls += 1
                 started = time.monotonic()
                 meta = {
