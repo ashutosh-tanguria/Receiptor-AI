@@ -13,14 +13,14 @@
 | Official requirement | Local result | Hosted verification |
 | --- | --- | --- |
 | Batch JPG, PNG, screenshot and PDF upload | Mixed synthetic inputs, partial rejection and persisted processing passed | Pending |
-| Merchant, date, amount, currency, visible tax and category | Genuine OCR and structured rules tested. Gemini, Groq and OpenRouter adapters are implemented | Free-tier account eligibility and live model image/PDF calls pending |
+| Merchant, date, amount, currency, visible tax and category | Real Gemini image and PDF extraction and real Groq fallback verified. OpenRouter returned HTTP 429 | Pending public verification |
 | Historical conversion into reporting currency | Real Frankfurter v2 USD, EUR and JPY to INR. Decimal and stale-date checks passed | Pending |
 | Duplicate, unreadable and inconsistency detection | Exact repeat held out, cropped total stays unknown, mismatch flagged | Pending |
 | Confidence and field corrections | Genuine preview highlighting, original download, edit revision and recalculation passed | Pending |
-| Spending questions and receipt citations | Typed local interpretation, deterministic totals and clickable citations passed | AI planner and public browser pending |
+| Spending questions and receipt citations | Local and live Gemini question interpretation, deterministic totals and clickable citations passed | Pending public verification |
 | CSV report | Shared snapshot fingerprint and subtotal reconciliation passed | Pending |
 
-Implemented extras include conditional LangGraph verification, source evidence review, Proof Chips, a Trust Meter, receipt history, the guided synthetic Chaos Pack, interactive spending breakdowns, and light/dark appearance. The latest local checks include 22 backend tests, three Chromium journeys and all six judge-style workflow checks. PostgreSQL restart recovery passed locally. OCR regression matched 48/48 labeled checks across 11 synthetic development documents, with four routed to review. The live single-pass versus selective benchmark awaits an eligible provider. Hosted persistence, cold start and all public requirements await deployment. Payment reconciliation follows the live core gate. [Recorded evidence](docs/evidence/README.md)
+Implemented extras include conditional LangGraph verification, source evidence review, Proof Chips, a Trust Meter, receipt history, the guided synthetic Chaos Pack, interactive spending breakdowns, and light/dark appearance. The local checks include 27 backend tests and previously verified Chromium and judge-style journeys. Live Gemini matched 46/48 labeled fields on 11 synthetic documents. The selective arm added five targeted rereads. Live Groq fallback, one Gemini-interpreted assistant question, and the private Storage round trip passed. Hosted PostgreSQL, public cold start and the deployed judge workflows remain open. Payment reconciliation follows the live core gate. [Recorded evidence](docs/evidence/README.md)
 
 ## Short description
 
@@ -44,9 +44,11 @@ For a local rehearsal, open [the local app](http://localhost:3000), choose **Try
 
 ## Owner checklist
 
-- [ ] Confirm registration, enable one verified free provider and record the configured model.
-- [ ] Provision private Supabase storage and deploy the API and frontend using the free-eligible accounts.
+- [x] Verify a free provider with live synthetic inputs and record the model.
+- [x] Provision and verify the private Supabase Storage bucket.
+- [ ] Complete the PostgreSQL Session pooler URI, apply migrations, and deploy the API and frontend using the free-eligible accounts.
 - [ ] Run the hosted smoke with `--require-hosted`; verify the deployed URLs, free-host cold start and source access in incognito.
-- [ ] Run the paired model evaluation while quota permits and save the measured output. Update the final gate status and link the deployed revision.
+- [x] Record the paired model evaluation on the synthetic development fixtures.
+- [ ] Update the final gate status and link the deployed revision.
 - [ ] Record and publish the demo video within three minutes.
 - [ ] Submit once through the registered owner account and verify confirmation before the deadline.

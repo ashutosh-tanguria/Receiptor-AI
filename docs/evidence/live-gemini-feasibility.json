@@ -1,0 +1,452 @@
+{
+  "mode": "paired",
+  "set": "synthetic regression; used during development",
+  "fixture_count": 4,
+  "summary": {
+    "single": {
+      "fields": {
+        "merchant": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "date": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "currency": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "total": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "tax": {
+          "labeled": 3,
+          "exact": 3
+        },
+        "category": {
+          "labeled": 4,
+          "exact": 3,
+          "wrong_non_null": 1
+        }
+      },
+      "review": 0,
+      "extraction_sources": {
+        "model": 4
+      },
+      "source_references": 24,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "date": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "currency": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "total": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "tax": {
+          "labeled": 3,
+          "exact": 3
+        },
+        "category": {
+          "labeled": 4,
+          "exact": 3,
+          "wrong_non_null": 1
+        }
+      },
+      "calls": 4,
+      "median_call_ms": 2421.5,
+      "input_tokens": 6075,
+      "output_tokens": 2568,
+      "calls_with_reported_tokens": 4,
+      "call_outcomes": {
+        "ok": 4
+      }
+    },
+    "selective": {
+      "fields": {
+        "merchant": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "date": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "currency": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "total": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "tax": {
+          "labeled": 3,
+          "exact": 3
+        },
+        "category": {
+          "labeled": 4,
+          "exact": 3,
+          "wrong_non_null": 1
+        }
+      },
+      "review": 0,
+      "extraction_sources": {
+        "model": 4
+      },
+      "source_references": 24,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "date": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "currency": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "total": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "tax": {
+          "labeled": 3,
+          "exact": 3
+        },
+        "category": {
+          "labeled": 4,
+          "exact": 3,
+          "wrong_non_null": 1
+        }
+      },
+      "calls": 4,
+      "median_call_ms": 2421.5,
+      "input_tokens": 6075,
+      "output_tokens": 2568,
+      "calls_with_reported_tokens": 4,
+      "call_outcomes": {
+        "ok": 4
+      }
+    }
+  },
+  "samples": [
+    {
+      "file": "clean_gst.png",
+      "family": "garden",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": false,
+          "flags": [],
+          "elapsed_ms": 3456,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": false,
+          "flags": [],
+          "elapsed_ms": 341,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1232,
+          "output_tokens": 770,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 2267
+        }
+      ],
+      "split": "dev"
+    },
+    {
+      "file": "hotel_fr.pdf",
+      "family": "hotel",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "expected": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": false,
+          "flags": [],
+          "elapsed_ms": 4040,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "expected": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": false,
+          "flags": [],
+          "elapsed_ms": 919,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 2343,
+          "output_tokens": 731,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 3041
+        }
+      ],
+      "split": "dev"
+    },
+    {
+      "file": "receipt_jp.png",
+      "family": "japan",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "office"
+          },
+          "expected": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "shopping"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": false,
+          "flags": [],
+          "elapsed_ms": 2469,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "office"
+          },
+          "expected": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "shopping"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": false,
+          "flags": [],
+          "elapsed_ms": 370,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1266,
+          "output_tokens": 528,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 2122
+        }
+      ],
+      "split": "heldout"
+    },
+    {
+      "file": "scan_pdf.pdf",
+      "family": "rail",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "tax": null,
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "category": "travel"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": false,
+          "flags": [],
+          "elapsed_ms": 2916,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "tax": null,
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "category": "travel"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": false,
+          "flags": [],
+          "elapsed_ms": 376,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1234,
+          "output_tokens": 539,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 2576
+        }
+      ],
+      "split": "heldout"
+    }
+  ],
+  "notes": [
+    "No fixture data is written to the ledger. Null and wrong non-null predictions are counted.",
+    "OCR timing includes page preparation. Paired selective timing reuses the single-pass reply.",
+    "Independent held-out evaluation and always-verify baseline are not included."
+  ]
+}

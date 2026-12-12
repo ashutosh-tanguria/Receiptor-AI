@@ -1,11 +1,11 @@
 # Deploy and verify Receiptor AI
 
-GitHub source is public. Hosted services and model access still require the owner’s accounts and confirmation. The Docker specification and build settings are in the repository. The Docker image has not been built in this workspace because there is no container engine.
+GitHub source is public. Live Gemini extraction, Groq fallback and the private Supabase bucket passed controlled checks. Hosted PostgreSQL and app URLs are still needed. The Docker specification and build settings are in the repository. Docker build/run awaits an available container engine.
 
 ## Supabase private persistence
 
-1. Create a free Supabase project and a **private** Storage bucket named `receipts`. Keep anonymous access disabled. The bucket can limit originals to JPG, PNG and PDF, with space for a 10 MiB file.
-2. Use the session pooler PostgreSQL connection string if the backend host cannot reach the direct IPv6 endpoint. Use SSL. Keep `DATABASE_URL`, the project URL and the server-side service-role API key in Render only. The database role needs to own the app tables and run migrations. The migrator enables RLS and revokes public table access.
+1. The configured Supabase project now has a **private** `receipts` bucket, limited to JPG, PNG and PDF originals up to 10 MiB. Reuse that bucket for this deployment.
+2. In Supabase, select **Connect → Session pooler → URI**. Copy the complete URI with its username, pooler host, port and database. Replace the password placeholder with the database password, percent-encoding special characters, and use `?sslmode=require` (or append `&sslmode=require` if options are already present). The Storage secret and database password serve different APIs. Use the project origin for `SUPABASE_URL`. Keep these values in the ignored local `.env` and Render server secrets. The database role needs to own the app tables and run migrations. [Supabase connection strings](https://supabase.com/docs/guides/database/connecting-to-postgres)
 3. Apply the versioned schema at first startup, or run it explicitly before connecting traffic.
 
    ```sh
@@ -16,8 +16,8 @@ Originals transfer from a transactionally staged database blob to the private bu
 
 ## Render Docker API
 
-1. Connect the [authorized GitHub repository](https://github.com/ashutosh-tanguria/edvince-hackathon) to Render as a Blueprint and select the free plan. Review the repo-root `render.yaml`. A manual service can use repo root as Docker context and `apps/api/Dockerfile` as Dockerfile.
-2. Set `PUBLIC_MODE=true`, an exact HTTPS `FRONTEND_ORIGIN` with no trailing slash, and the three Supabase settings. Add the selected free provider's model and key to the server settings. The Blueprint accepts whichever of the three adapters you configure. Set `AI_FREE_TIER_CONFIRMED=true` after checking eligibility and adjust the two app-side budgets to fit the account’s quota. [Provider setup](../OWNER_SETUP.md)
+1. In the owner’s Render dashboard select **New → Blueprint**, authorize the [GitHub repository](https://github.com/ashutosh-tanguria/edvince-hackathon), and confirm the **Free** Docker web service from `render.yaml`. A manual service can use repo root as Docker context and `apps/api/Dockerfile` as Dockerfile.
+2. Set `PUBLIC_MODE=true`, the three Supabase settings, and the verified Gemini route with `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3.1-flash-lite` and `AI_FREE_TIER_CONFIRMED=true`. If you also want Groq fallback, configure its confirmed key and `GROQ_VISION_MODEL=qwen/qwen3.8-27b`. Keep paid routes disabled and fit the call budgets to the account’s quota. If Vercel does not yet have a URL, use the temporary `FRONTEND_ORIGIN=https://example.invalid`, then replace it with the actual Vercel origin after the next step. [Provider setup](../OWNER_SETUP.md)
 3. Deploy one API process. Its DB-backed job lease survives process and host restarts. Check `/health` for liveness and `/ready` for database and OCR readiness. For public checks, `/ready` must report `storage: private_bucket`. It verifies the bucket metadata and rejects public buckets. `ai_configured` confirms configuration is present. Hosted smoke verifies actual inference and download of the private original.
 
    ```sh
@@ -30,8 +30,8 @@ Sources for host constraints and configuration. [Render Free](https://render.com
 
 ## Vercel frontend
 
-1. Import the same GitHub repo, set Root Directory to `apps/web`, select Next.js and Node 22.x, and use the Hobby plan if the project is eligible.
-2. Set `NEXT_PUBLIC_API_BASE_URL` to the exact public HTTPS Render API origin. The API’s `FRONTEND_ORIGIN` must match the chosen public frontend origin. Redeploy after changing the frontend build variable.
+1. In Vercel, select **Add New → Project**, import the same GitHub repo, set Root Directory to `apps/web`, select Next.js and Node 22.x, and use the Hobby plan if eligible.
+2. Set `NEXT_PUBLIC_API_BASE_URL` to the HTTPS Render API origin shown in the service dashboard, then deploy. Copy the actual Vercel origin into Render’s `FRONTEND_ORIGIN` and redeploy the API. Set each origin without a trailing slash. Share the two deployed URLs so the hosted smoke can run.
 3. Verify the homepage works from an incognito browser, then run the sample-only smoke after a cold start. Check the actual frontend and API URLs before putting them in submission materials.
 
    ```sh

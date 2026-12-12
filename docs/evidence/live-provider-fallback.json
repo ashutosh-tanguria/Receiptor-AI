@@ -1,0 +1,224 @@
+{
+  "mode": "paired",
+  "set": "synthetic regression; used during development",
+  "fixture_count": 1,
+  "summary": {
+    "single": {
+      "fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {
+          "labeled": 1,
+          "exact": 1
+        }
+      },
+      "review": 0,
+      "extraction_sources": {
+        "model": 1
+      },
+      "source_references": 7,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {
+          "labeled": 1,
+          "exact": 1
+        }
+      },
+      "calls": 1,
+      "median_call_ms": 2061,
+      "input_tokens": 3107,
+      "output_tokens": 788,
+      "calls_with_reported_tokens": 1,
+      "call_outcomes": {
+        "ok": 1
+      }
+    },
+    "selective": {
+      "fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {
+          "labeled": 1,
+          "exact": 1
+        }
+      },
+      "review": 0,
+      "extraction_sources": {
+        "model": 1
+      },
+      "source_references": 7,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {
+          "labeled": 1,
+          "exact": 1
+        }
+      },
+      "calls": 1,
+      "median_call_ms": 2061,
+      "input_tokens": 3107,
+      "output_tokens": 788,
+      "calls_with_reported_tokens": 1,
+      "call_outcomes": {
+        "ok": 1
+      }
+    }
+  },
+  "samples": [
+    {
+      "file": "clean_gst.png",
+      "family": "garden",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": false,
+          "flags": [],
+          "elapsed_ms": 3087,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": false,
+          "flags": [],
+          "elapsed_ms": 320,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "groq",
+          "model": "qwen/qwen3.8-27b",
+          "purpose": "extract",
+          "outcome": "ok",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": "model_unavailable",
+          "input_tokens": 3107,
+          "output_tokens": 788,
+          "actual_model": "qwen/qwen3.8-27b",
+          "ms": 2061
+        }
+      ],
+      "split": "dev"
+    }
+  ],
+  "notes": [
+    "No fixture data is written to the ledger. Null and wrong non-null predictions are counted.",
+    "OCR timing includes page preparation. Paired selective timing reuses the single-pass reply.",
+    "Independent held-out evaluation and always-verify baseline are not included."
+  ]
+}

@@ -1,0 +1,231 @@
+{
+  "mode": "paired",
+  "set": "synthetic regression; used during development",
+  "fixture_count": 1,
+  "summary": {
+    "single": {
+      "fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {}
+      },
+      "review": 1,
+      "extraction_sources": {
+        "model": 1
+      },
+      "source_references": 6,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {}
+      },
+      "calls": 1,
+      "median_call_ms": 14260,
+      "input_tokens": 1251,
+      "output_tokens": 549,
+      "calls_with_reported_tokens": 1,
+      "call_outcomes": {
+        "ok": 1
+      }
+    },
+    "selective": {
+      "fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {}
+      },
+      "review": 1,
+      "extraction_sources": {
+        "model": 1
+      },
+      "source_references": 6,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {}
+      },
+      "calls": 2,
+      "median_call_ms": 8329.5,
+      "input_tokens": 2414,
+      "output_tokens": 612,
+      "calls_with_reported_tokens": 2,
+      "call_outcomes": {
+        "ok": 2
+      }
+    }
+  },
+  "samples": [
+    {
+      "file": "mismatch.png",
+      "family": "transit",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00",
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": true,
+          "flags": [
+            "TOTAL_MISMATCH"
+          ],
+          "arithmetic": "fail",
+          "elapsed_ms": 15200,
+          "total_evidence": true,
+          "source_references": 6,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00",
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00"
+          },
+          "source": "model",
+          "provider_error": null,
+          "review": true,
+          "flags": [
+            "TOTAL_MISMATCH"
+          ],
+          "arithmetic": "fail",
+          "elapsed_ms": 2781,
+          "total_evidence": true,
+          "source_references": 6,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1251,
+          "output_tokens": 549,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 14260
+        },
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "verify",
+          "outcome": "ok",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1163,
+          "output_tokens": 63,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 2399
+        }
+      ],
+      "split": "heldout"
+    }
+  ],
+  "notes": [
+    "No fixture data is written to the ledger. Null and wrong non-null predictions are counted.",
+    "OCR timing includes page preparation. Paired selective timing reuses the single-pass reply.",
+    "Independent held-out evaluation and always-verify baseline are not included."
+  ]
+}

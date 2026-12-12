@@ -1,0 +1,189 @@
+{
+  "mode": "paired",
+  "set": "synthetic regression; used during development",
+  "fixture_count": 1,
+  "summary": {
+    "single": {
+      "fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {
+          "labeled": 1,
+          "exact": 1
+        }
+      },
+      "review": 1,
+      "extraction_sources": {
+        "ocr": 1
+      },
+      "source_references": 7,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {},
+        "date": {},
+        "currency": {},
+        "total": {},
+        "tax": {},
+        "category": {}
+      },
+      "calls": 1,
+      "median_call_ms": 731,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "calls_with_reported_tokens": 0,
+      "call_outcomes": {
+        "rate_limited": 1
+      }
+    },
+    "selective": {
+      "fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {
+          "labeled": 1,
+          "exact": 1
+        }
+      },
+      "review": 1,
+      "extraction_sources": {
+        "ocr": 1
+      },
+      "source_references": 7,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {},
+        "date": {},
+        "currency": {},
+        "total": {},
+        "tax": {},
+        "category": {}
+      },
+      "calls": 1,
+      "median_call_ms": 731,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "calls_with_reported_tokens": 0,
+      "call_outcomes": {
+        "rate_limited": 1
+      }
+    }
+  },
+  "samples": [
+    {
+      "file": "clean_gst.png",
+      "family": "garden",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "source": "ocr",
+          "provider_error": "rate_limited",
+          "review": true,
+          "flags": [
+            "MODEL_RETRY_AVAILABLE"
+          ],
+          "elapsed_ms": 1652,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "source": "ocr",
+          "provider_error": "rate_limited",
+          "review": true,
+          "flags": [
+            "MODEL_RETRY_AVAILABLE"
+          ],
+          "elapsed_ms": 391,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "openrouter",
+          "model": "google/gemma-4-31b-it:free",
+          "purpose": "extract",
+          "outcome": "rate_limited",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "ms": 731
+        }
+      ],
+      "split": "dev"
+    }
+  ],
+  "notes": [
+    "No fixture data is written to the ledger. Null and wrong non-null predictions are counted.",
+    "OCR timing includes page preparation. Paired selective timing reuses the single-pass reply.",
+    "Independent held-out evaluation and always-verify baseline are not included."
+  ]
+}
