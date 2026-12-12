@@ -20,3 +20,11 @@
 - Live Gemini rejected the bounded structured-output schema at serving time. The adapter keeps the field types and object structure in the request, and Pydantic still enforces length, numeric and array bounds on every response.
 - The live mismatch fixture showed that allowing the model to omit breakdown metadata could suppress a financial warning. Source-backed subtotal, visible tax and adjustments now feed validation when the model omits them. The original printed total stays in the record and a mismatch requires review.
 - The verified Supabase project origin had been entered as a REST endpoint. Settings normalize recognized REST and Storage suffixes to the origin. Real Storage tests passed on the new private bucket. A complete database connection URI is still required independently.
+
+
+## Review workstation and PDF statement
+
+- Treat separate OCR regions as evidence of distinct same-rate tax charges. A matching PDF text-layer copy does not create another charge. The French VAT crop uses bounded OCR with two preprocessing and language settings. Admit a new reading only when they agree on the amount and tax type, and retain the original OCR reading.
+- Render PDF and CSV from the same authorized Decimal snapshot. Use fpdf2 with HarfBuzz and system DejaVu/Noto fonts for multilingual merchant names. Link rows to full source IDs in the report index. Keep both export formats private and attach the snapshot fingerprint. [fpdf2 Unicode support](https://py-pdf.github.io/fpdf2/Unicode.html)
+- Expose the workspace call cap and whether the shared service cap was reached. Keep per-workspace polling slow while idle and pause it for hidden tabs.
+- The continuation brief places the local PDF in scope ahead of deployment. Public hosting and hosted judge verification require owner authorization. Payment-source migration and matching follow the hosted core gate.

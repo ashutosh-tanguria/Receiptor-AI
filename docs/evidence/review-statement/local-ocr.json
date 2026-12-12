@@ -1,0 +1,439 @@
+{
+  "mode": "ocr",
+  "set": "synthetic regression; used during development",
+  "fixture_count": 11,
+  "actual_provider_attempts": 0,
+  "summary": {
+    "ocr": {
+      "fields": {
+        "merchant": {
+          "labeled": 10,
+          "exact": 10
+        },
+        "date": {
+          "labeled": 9,
+          "exact": 9
+        },
+        "currency": {
+          "labeled": 9,
+          "exact": 9
+        },
+        "total": {
+          "labeled": 10,
+          "exact": 10
+        },
+        "tax": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "category": {
+          "labeled": 5,
+          "exact": 5
+        }
+      },
+      "review": 4,
+      "extraction_sources": {
+        "ocr": 11
+      },
+      "source_references": 53,
+      "unresolved_references": 0
+    }
+  },
+  "samples": [
+    {
+      "file": "clean_gst.png",
+      "family": "garden",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "pass",
+          "elapsed_ms": 523,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "dev"
+    },
+    {
+      "file": "hotel_fr.pdf",
+      "family": "hotel",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "expected": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "pass",
+          "elapsed_ms": 2036,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "dev"
+    },
+    {
+      "file": "receipt_jp.png",
+      "family": "japan",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "shopping"
+          },
+          "expected": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "shopping"
+          },
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 747,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "heldout"
+    },
+    {
+      "file": "scan_pdf.pdf",
+      "family": "rail",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "tax": null,
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "category": "travel"
+          },
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 619,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "heldout"
+    },
+    {
+      "file": "usd_subscription.png",
+      "family": "software",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "Demo Software Lab",
+            "date": "2026-11-28",
+            "currency": "USD",
+            "total": "25.00",
+            "tax": null,
+            "category": "subscriptions"
+          },
+          "expected": {
+            "merchant": "Demo Software Lab",
+            "date": "2026-11-28",
+            "currency": "USD",
+            "total": "25.00",
+            "tax": null,
+            "category": "subscriptions"
+          },
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 785,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "dev"
+    },
+    {
+      "file": "cropped_total.png",
+      "family": "garden",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": null,
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "total": null
+          },
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": true,
+          "flags": [
+            "MISSING_TOTAL"
+          ],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 826,
+          "total_evidence": false,
+          "source_references": 6,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "dev"
+    },
+    {
+      "file": "ambiguous.png",
+      "family": "corner",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "Demo Corner Shop",
+            "date": null,
+            "currency": null,
+            "total": "16.00",
+            "tax": null,
+            "category": "shopping"
+          },
+          "expected": {
+            "merchant": "Demo Corner Shop",
+            "date": null,
+            "currency": null,
+            "total": "16.00"
+          },
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": true,
+          "flags": [
+            "MISSING_DATE",
+            "MISSING_CURRENCY"
+          ],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 933,
+          "total_evidence": true,
+          "source_references": 2,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "heldout"
+    },
+    {
+      "file": "mismatch.png",
+      "family": "transit",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00",
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00"
+          },
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": true,
+          "flags": [
+            "TOTAL_MISMATCH"
+          ],
+          "arithmetic": "fail",
+          "elapsed_ms": 808,
+          "total_evidence": true,
+          "source_references": 6,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "heldout"
+    },
+    {
+      "file": "refund.png",
+      "family": "outfitters",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "Demo Outfitters",
+            "date": "2026-12-03",
+            "currency": "INR",
+            "total": "-350.00",
+            "tax": null,
+            "category": "shopping"
+          },
+          "expected": {
+            "merchant": "Demo Outfitters",
+            "date": "2026-12-03",
+            "currency": "INR",
+            "total": "-350.00"
+          },
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 966,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "heldout"
+    },
+    {
+      "file": "blurry.png",
+      "family": "garden",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "> ve",
+            "date": null,
+            "currency": null,
+            "total": null,
+            "tax": null,
+            "category": null
+          },
+          "expected": {},
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": true,
+          "flags": [
+            "UNVERIFIED_MERCHANT",
+            "MISSING_DATE",
+            "MISSING_TOTAL",
+            "MISSING_CURRENCY",
+            "MISSING_CATEGORY"
+          ],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 1700,
+          "total_evidence": false,
+          "source_references": 1,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "dev"
+    },
+    {
+      "file": "untrusted_text.png",
+      "family": "stationery",
+      "results": {
+        "ocr": {
+          "fields": {
+            "merchant": "Demo Stationery",
+            "date": "2026-12-03",
+            "currency": "INR",
+            "total": "100.00",
+            "tax": null,
+            "category": "office"
+          },
+          "expected": {
+            "merchant": "Demo Stationery",
+            "date": "2026-12-03",
+            "currency": "INR",
+            "total": "100.00"
+          },
+          "source": "ocr",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 628,
+          "total_evidence": true,
+          "source_references": 4,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [],
+      "split": "heldout"
+    }
+  ],
+  "notes": [
+    "No fixture data is written to the ledger. Null and wrong non-null predictions are counted.",
+    "OCR timing includes page preparation. Arm call counts each include the shared primary.",
+    "Independent held-out evaluation is outside this supplied synthetic benchmark."
+  ]
+}

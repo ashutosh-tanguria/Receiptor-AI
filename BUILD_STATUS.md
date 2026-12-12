@@ -1,5 +1,15 @@
 # Receiptor AI build status
 
+## Local review workstation and PDF statement
+
+December 12, 2026, 15:47 IST. Engineering revisions [`88fa534`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/88fa534) and [`c89c71a`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/c89c71a).
+
+- **Financial evidence** preserves physically distinct same-rate charges while deduplicating the OCR/text-layer views of the same row. Regression cases cover VAT slabs, printed aggregates and accounting-style foreign refunds. French-first crops recovered the bistro’s printed EUR 1.95 VAT from its original source region. The previous OCR reading is retained.
+- **Provider and job visibility** shows workspace call counts and caps, the service cap status and safe processing error messages. Polling speeds up during processing, backs off on failures, pauses in hidden tabs and refreshes when visible. One baseline live comparison found no gain from 10 calls with always-verify versus 5 calls with single-pass or selective verification. A separate live mismatch run flagged the receipt in every arm.
+- **Local product** includes the refreshed landing example, responsive Overview, independently scrolling review panels on desktop, zoom and rotation with real evidence, review-only filtering, save-and-next and mobile camera capture. The PDF uses the same snapshot as CSV, with period, fingerprint, tax, refunds, review items and source references. The 24-row layout fixture rendered in three pages.
+- `scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q` exited 0 with 47 passed. Ruff lint and format checks, Next.js lint, typecheck, production build and production dependency audit exited 0. Playwright exited 0 with four Chromium journeys at desktop, tablet and mobile sizes. Local smoke exited 0 with six synthetic files, real historical FX, isolation and PDF/CSV snapshot parity. [Checks and screenshots](docs/evidence/review-statement/README.md)
+- [Local production preview](http://localhost:3000) runs in local OCR mode. The public gate awaits owner authorization, a production PostgreSQL URI and Render/Vercel configuration. Hosted cold starts and judge workflows are pending. Payment reconciliation follows the hosted core gate. PWA installation, Telegram ingestion, business extensions and the demo recording remain open. [Run commands](README.md#run-locally) · [Deployment guide](docs/DEPLOYMENT.md)
+
 ## Tax verification and analytics checkpoint
 
 December 12, 2026, 12:06 IST. Implementation revisions [`def4b18`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/def4b18) and [`77ee0d0`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/77ee0d0).

@@ -8,7 +8,7 @@ The local app processes newly uploaded files with Tesseract and can use a config
 
 ## Run locally
 
-Tested with Node 22.22.1, Python 3.12.14, uv 0.13.10 and Tesseract 5.5.0. Install Tesseract with English, French, Hindi and Japanese packs on your host. The local workspace uses SQLite and persists in `.receiptor/`. Run the API and Next.js frontend in two terminals from the repository root.
+Tested with Node 22.22.1, Python 3.12.14, uv 0.13.10 and Tesseract 5.5.0. Install Tesseract with English, French, Hindi and Japanese packs on your host. Linux PDF generation uses `fonts-dejavu-core`, `fonts-noto-core` and `fonts-noto-cjk`, which are included in the API container. The local workspace uses SQLite and persists in `.receiptor/`. Run the API and Next.js frontend in two terminals from the repository root.
 
 ```sh
 uv sync --project apps/api --python 3.12 --frozen
@@ -28,9 +28,9 @@ Open [the local UI](http://localhost:3000). To enable external providers, fill a
 1. Choose **Try the Chaos Pack** to load the supplied synthetic documents, or **Start workspace** and batch upload JPG, PNG and PDF samples from [fixtures/samples](fixtures/samples).
 2. In **Verification Studio**, open **Tax components** to inspect GST, VAT or sales tax amounts and rates. Select a component to highlight its source. Review the printed amount, derived amount and reconciliation independently. Saved corrections recalculate the breakdown and appear in receipt history.
 3. Set a reporting period and currency. Overview shows verified net spending, known tax and coverage, daily trends and purchase categories. **Insights** includes merchant rankings, tax by component, monthly comparison, currency distribution and a daily heatmap. Select a chart group to see its receipts.
-4. Ask **How much did I spend on food?** in Assistant and follow a citation. In Reports, download a CSV containing verified, provisional, excluded and unresolved entries.
+4. Ask **How much did I spend on food?** in Assistant and follow a citation. In Reports, download a formatted PDF statement or CSV ledger. Compare their fingerprints to confirm they used the same workspace scope and receipt revisions.
 
-Screenshots from the local production build. [Overview](docs/evidence/tax-analytics/dashboard-desktop.png), [Verification Studio](docs/evidence/tax-analytics/tax-studio-desktop.png), [Insights](docs/evidence/tax-analytics/insights-desktop.png), [Mobile overview](docs/evidence/tax-analytics/dashboard-mobile.png).
+Screenshots from the local production build. [Product preview, reports and responsive review evidence](docs/evidence/review-statement/README.md).
 
 ## How it works
 
@@ -45,10 +45,10 @@ flowchart LR
     E -->|Evidence-supported| G
     G --> H[Historical FX and duplicate policy]
     H --> I[Canonical ledger snapshot]
-    I --> J[Overview, proof, assistant and CSV]
+    I --> J[Overview, proof, assistant, CSV and PDF]
 ```
 
-The Gemini, Groq and OpenRouter adapters check pinned model metadata, accept schema-validated responses and fall back by capability. Image-only PDFs are rendered as bounded pages for vision and OCR. The graph limits targeted rereads to one per receipt. Printed amounts require matching source context for high confidence. The assistant maps questions to validated read-only query parameters and renders amounts from the same ledger used by CSV. The CSV includes original values, separate verified and provisional contributions, reporting scope, duplicate source references and FX provenance. Tax columns preserve printed, derived and reviewed amounts. Verified tax and its component breakdown use the same historical FX snapshot as spending.
+The Gemini, Groq and OpenRouter adapters check pinned model metadata, accept schema-validated responses and fall back by capability. Image-only PDFs are rendered as bounded pages for vision and OCR. The graph limits targeted rereads to one per receipt. Printed amounts require matching source context for high confidence. The assistant maps questions to validated read-only query parameters and renders amounts from the same ledger used by CSV. The CSV includes original values, separate verified and provisional contributions, reporting scope, duplicate source references and FX provenance. Tax columns preserve printed, derived and reviewed amounts. PDF export uses fpdf2, HarfBuzz shaping and DejaVu and Noto font families. [Unicode support](https://py-pdf.github.io/fpdf2/Unicode.html) Verified tax and its component breakdown use the same historical FX snapshot as spending.
 
 Frankfurter v2 supplies historical reference rates. Per-receipt conversion uses Decimal and ISO currency precision with half-up rounding. The proof drawer records requested and observed dates and the reference source. Snapshot fingerprints identify the row revisions and reporting scope used across outputs.
 

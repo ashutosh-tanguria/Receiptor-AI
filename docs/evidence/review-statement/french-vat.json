@@ -1,0 +1,24 @@
+{
+  "file": "03_french_bistro.png",
+  "before": [
+    "TVA incluse 1995",
+    "TVA comprise dans le total"
+  ],
+  "after": "TVA incluse 1,95",
+  "page": 1,
+  "box": [
+    40,
+    377,
+    697,
+    23
+  ],
+  "method": [
+    "fra grayscale autocontrast",
+    "fra+eng grayscale autocontrast 2x"
+  ],
+  "printed_total": "21.50",
+  "printed_tax": "1.95",
+  "currency": "EUR",
+  "status": "supported",
+  "inference_calls": 0
+}

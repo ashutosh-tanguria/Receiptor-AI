@@ -1,0 +1,356 @@
+{
+  "mode": "paired",
+  "set": "synthetic regression; used during development",
+  "fixture_count": 1,
+  "actual_provider_attempts": 4,
+  "summary": {
+    "single": {
+      "fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {}
+      },
+      "review": 1,
+      "extraction_sources": {
+        "model": 1
+      },
+      "source_references": 6,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {}
+      },
+      "calls": 2,
+      "median_call_ms": 14638.0,
+      "input_tokens": 1306,
+      "output_tokens": 563,
+      "calls_with_reported_tokens": 1,
+      "call_outcomes": {
+        "provider_timeout_or_network": 1,
+        "ok": 1
+      }
+    },
+    "selective": {
+      "fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {}
+      },
+      "review": 1,
+      "extraction_sources": {
+        "model": 1
+      },
+      "source_references": 6,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {}
+      },
+      "calls": 3,
+      "median_call_ms": 11263,
+      "input_tokens": 2469,
+      "output_tokens": 626,
+      "calls_with_reported_tokens": 2,
+      "call_outcomes": {
+        "provider_timeout_or_network": 1,
+        "ok": 2
+      }
+    },
+    "always": {
+      "fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {}
+      },
+      "review": 1,
+      "extraction_sources": {
+        "model": 1
+      },
+      "source_references": 6,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "date": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "currency": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "total": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "tax": {
+          "labeled": 1,
+          "exact": 1
+        },
+        "category": {}
+      },
+      "calls": 3,
+      "median_call_ms": 11263,
+      "input_tokens": 2469,
+      "output_tokens": 626,
+      "calls_with_reported_tokens": 2,
+      "call_outcomes": {
+        "provider_timeout_or_network": 1,
+        "ok": 2
+      }
+    }
+  },
+  "samples": [
+    {
+      "file": "mismatch.png",
+      "family": "transit",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00",
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": true,
+          "flags": [
+            "TOTAL_MISMATCH"
+          ],
+          "arithmetic": "fail",
+          "elapsed_ms": 33461,
+          "total_evidence": true,
+          "source_references": 6,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00",
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": true,
+          "flags": [
+            "TOTAL_MISMATCH"
+          ],
+          "arithmetic": "fail",
+          "elapsed_ms": 9576,
+          "total_evidence": true,
+          "source_references": 6,
+          "unresolved_references": 0
+        },
+        "always": {
+          "fields": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00",
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Transit",
+            "date": "2026-12-02",
+            "currency": "INR",
+            "total": "580.00",
+            "tax": "0.00"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": true,
+          "flags": [
+            "TOTAL_MISMATCH"
+          ],
+          "arithmetic": "fail",
+          "elapsed_ms": 8302,
+          "total_evidence": true,
+          "source_references": 6,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "provider_timeout_or_network",
+          "arm": "shared",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "ms": 18013
+        },
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "arm": "shared",
+          "retry": 1,
+          "input": "vision",
+          "fallback_reason": "provider_timeout_or_network",
+          "input_tokens": 1306,
+          "output_tokens": 563,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 11263
+        },
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "verify",
+          "outcome": "ok",
+          "arm": "selective",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1163,
+          "output_tokens": 63,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 8910
+        },
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "verify",
+          "outcome": "ok",
+          "arm": "always",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1163,
+          "output_tokens": 63,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 7609
+        }
+      ],
+      "split": "heldout"
+    }
+  ],
+  "notes": [
+    "No fixture data is written to the ledger. Null and wrong non-null predictions are counted.",
+    "OCR timing includes page preparation. Arm call counts each include the shared primary.",
+    "Independent held-out evaluation is outside this supplied synthetic benchmark."
+  ]
+}

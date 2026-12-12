@@ -1,0 +1,837 @@
+{
+  "mode": "paired",
+  "set": "synthetic regression; used during development",
+  "fixture_count": 5,
+  "actual_provider_attempts": 10,
+  "summary": {
+    "single": {
+      "fields": {
+        "merchant": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "date": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "currency": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "total": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "tax": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "category": {
+          "labeled": 5,
+          "exact": 4,
+          "wrong_non_null": 1
+        }
+      },
+      "review": 0,
+      "extraction_sources": {
+        "model": 5
+      },
+      "source_references": 29,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "date": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "currency": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "total": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "tax": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "category": {
+          "labeled": 5,
+          "exact": 4,
+          "wrong_non_null": 1
+        }
+      },
+      "calls": 5,
+      "median_call_ms": 5470,
+      "input_tokens": 7584,
+      "output_tokens": 2868,
+      "calls_with_reported_tokens": 5,
+      "call_outcomes": {
+        "ok": 5
+      }
+    },
+    "selective": {
+      "fields": {
+        "merchant": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "date": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "currency": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "total": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "tax": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "category": {
+          "labeled": 5,
+          "exact": 4,
+          "wrong_non_null": 1
+        }
+      },
+      "review": 0,
+      "extraction_sources": {
+        "model": 5
+      },
+      "source_references": 29,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "date": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "currency": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "total": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "tax": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "category": {
+          "labeled": 5,
+          "exact": 4,
+          "wrong_non_null": 1
+        }
+      },
+      "calls": 5,
+      "median_call_ms": 5470,
+      "input_tokens": 7584,
+      "output_tokens": 2868,
+      "calls_with_reported_tokens": 5,
+      "call_outcomes": {
+        "ok": 5
+      }
+    },
+    "always": {
+      "fields": {
+        "merchant": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "date": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "currency": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "total": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "tax": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "category": {
+          "labeled": 5,
+          "exact": 4,
+          "wrong_non_null": 1
+        }
+      },
+      "review": 0,
+      "extraction_sources": {
+        "model": 5
+      },
+      "source_references": 29,
+      "unresolved_references": 0,
+      "live_model_fields": {
+        "merchant": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "date": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "currency": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "total": {
+          "labeled": 5,
+          "exact": 5
+        },
+        "tax": {
+          "labeled": 4,
+          "exact": 4
+        },
+        "category": {
+          "labeled": 5,
+          "exact": 4,
+          "wrong_non_null": 1
+        }
+      },
+      "calls": 10,
+      "median_call_ms": 4848.0,
+      "input_tokens": 14496,
+      "output_tokens": 4086,
+      "calls_with_reported_tokens": 10,
+      "call_outcomes": {
+        "ok": 10
+      }
+    }
+  },
+  "samples": [
+    {
+      "file": "clean_gst.png",
+      "family": "garden",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "pass",
+          "elapsed_ms": 6394,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "pass",
+          "elapsed_ms": 494,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        },
+        "always": {
+          "fields": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "expected": {
+            "merchant": "Demo Garden Cafe",
+            "date": "2026-12-01",
+            "currency": "INR",
+            "total": "850.00",
+            "tax": "40.48",
+            "category": "food"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "pass",
+          "elapsed_ms": 5002,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "arm": "shared",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1287,
+          "output_tokens": 770,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 5218
+        },
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "verify",
+          "outcome": "ok",
+          "arm": "always",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1152,
+          "output_tokens": 273,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 4478
+        }
+      ],
+      "split": "dev"
+    },
+    {
+      "file": "hotel_fr.pdf",
+      "family": "hotel",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "expected": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "pass",
+          "elapsed_ms": 7929,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "expected": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "pass",
+          "elapsed_ms": 1048,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        },
+        "always": {
+          "fields": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "expected": {
+            "merchant": "Hôtel Démo Atlas",
+            "date": "2026-11-30",
+            "currency": "EUR",
+            "total": "120.00",
+            "tax": "10.00",
+            "category": "accommodation"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "pass",
+          "elapsed_ms": 9674,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "arm": "shared",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 2398,
+          "output_tokens": 711,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 6647
+        },
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "verify",
+          "outcome": "ok",
+          "arm": "always",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 2266,
+          "output_tokens": 279,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 8596
+        }
+      ],
+      "split": "dev"
+    },
+    {
+      "file": "receipt_jp.png",
+      "family": "japan",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "office"
+          },
+          "expected": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "shopping"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 8247,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "office"
+          },
+          "expected": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "shopping"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 395,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        },
+        "always": {
+          "fields": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "office"
+          },
+          "expected": {
+            "merchant": "サンプル文具店",
+            "date": "2026-11-30",
+            "currency": "JPY",
+            "total": "3000",
+            "tax": null,
+            "category": "shopping"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 4778,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "arm": "shared",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1321,
+          "output_tokens": 535,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 7854
+        },
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "verify",
+          "outcome": "ok",
+          "arm": "always",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1186,
+          "output_tokens": 222,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 4363
+        }
+      ],
+      "split": "heldout"
+    },
+    {
+      "file": "scan_pdf.pdf",
+      "family": "rail",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "tax": null,
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "category": "travel"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 4533,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "tax": null,
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "category": "travel"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 682,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        },
+        "always": {
+          "fields": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "tax": null,
+            "category": "travel"
+          },
+          "expected": {
+            "merchant": "Demo Rail",
+            "date": "2026-12-04",
+            "currency": "INR",
+            "total": "700.00",
+            "category": "travel"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 3973,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "arm": "shared",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1289,
+          "output_tokens": 424,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 3753
+        },
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "verify",
+          "outcome": "ok",
+          "arm": "always",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1154,
+          "output_tokens": 222,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 2779
+        }
+      ],
+      "split": "heldout"
+    },
+    {
+      "file": "usd_subscription.png",
+      "family": "software",
+      "results": {
+        "single": {
+          "fields": {
+            "merchant": "Demo Software Lab",
+            "date": "2026-11-28",
+            "currency": "USD",
+            "total": "25.00",
+            "tax": null,
+            "category": "subscriptions"
+          },
+          "expected": {
+            "merchant": "Demo Software Lab",
+            "date": "2026-11-28",
+            "currency": "USD",
+            "total": "25.00",
+            "tax": null,
+            "category": "subscriptions"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 6356,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        },
+        "selective": {
+          "fields": {
+            "merchant": "Demo Software Lab",
+            "date": "2026-11-28",
+            "currency": "USD",
+            "total": "25.00",
+            "tax": null,
+            "category": "subscriptions"
+          },
+          "expected": {
+            "merchant": "Demo Software Lab",
+            "date": "2026-11-28",
+            "currency": "USD",
+            "total": "25.00",
+            "tax": null,
+            "category": "subscriptions"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 429,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        },
+        "always": {
+          "fields": {
+            "merchant": "Demo Software Lab",
+            "date": "2026-11-28",
+            "currency": "USD",
+            "total": "25.00",
+            "tax": null,
+            "category": "subscriptions"
+          },
+          "expected": {
+            "merchant": "Demo Software Lab",
+            "date": "2026-11-28",
+            "currency": "USD",
+            "total": "25.00",
+            "tax": null,
+            "category": "subscriptions"
+          },
+          "source": "model",
+          "provider_error": null,
+          "verification_error": null,
+          "review": false,
+          "flags": [],
+          "arithmetic": "unavailable",
+          "elapsed_ms": 3131,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
+        }
+      },
+      "calls": [
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "extract",
+          "outcome": "ok",
+          "arm": "shared",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1289,
+          "output_tokens": 428,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 5470
+        },
+        {
+          "provider": "gemini",
+          "model": "gemini-3.1-flash-lite",
+          "purpose": "verify",
+          "outcome": "ok",
+          "arm": "always",
+          "retry": 0,
+          "input": "vision",
+          "fallback_reason": null,
+          "input_tokens": 1154,
+          "output_tokens": 222,
+          "reasoning_tokens": null,
+          "actual_model": "gemini-3.1-flash-lite",
+          "ms": 2580
+        }
+      ],
+      "split": "dev"
+    }
+  ],
+  "notes": [
+    "No fixture data is written to the ledger. Null and wrong non-null predictions are counted.",
+    "OCR timing includes page preparation. Arm call counts each include the shared primary.",
+    "Independent held-out evaluation is outside this supplied synthetic benchmark."
+  ]
+}

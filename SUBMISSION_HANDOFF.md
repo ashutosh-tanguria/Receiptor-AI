@@ -18,13 +18,13 @@
 | Duplicate, unreadable and inconsistency detection | Exact repeat held out, cropped total stays unknown, mismatch flagged | Pending |
 | Confidence and field corrections | Genuine preview highlighting, original download, edit revision and recalculation passed | Pending |
 | Spending questions and receipt citations | Local and live Gemini question interpretation, deterministic totals and clickable citations passed | Pending public verification |
-| CSV report | Shared snapshot fingerprint and subtotal reconciliation passed | Pending |
+| CSV or PDF report | Both formats passed shared snapshot fingerprint and totals checks | Pending |
 
-Implemented extras include conditional LangGraph verification, source evidence review, Proof Chips, a Trust Meter, receipt history, the guided synthetic Chaos Pack, interactive spending breakdowns, and light/dark appearance. The local checks include 27 backend tests and previously verified Chromium and judge-style journeys. Live Gemini matched 46/48 labeled fields on 11 synthetic documents. The selective arm added five targeted rereads. Live Groq fallback, one Gemini-interpreted assistant question, and the private Storage round trip passed. Hosted PostgreSQL, public cold start and the deployed judge workflows remain open. Payment reconciliation follows the live core gate. [Recorded evidence](docs/evidence/README.md)
+Implemented extras include conditional LangGraph verification, source evidence review, Proof Chips, a Trust Meter, receipt history, the guided synthetic Chaos Pack, interactive spending breakdowns, and light/dark appearance. The current local checks include 47 backend tests, four Chromium journeys, and a six-file judge-style smoke with PDF/CSV parity. The PDF includes source references, historical FX observations, refunds, tax and review items. Live Gemini matched 46/48 labeled fields on 11 synthetic documents. The selective arm added five targeted rereads. Live Groq fallback, one Gemini-interpreted assistant question, and the private Storage round trip passed. Hosted PostgreSQL, public cold start and the deployed judge workflows remain open. The local review build is running at [localhost](http://localhost:3000). [Current screenshots and report evidence](docs/evidence/review-statement/README.md) Payment reconciliation follows the live core gate. [Recorded evidence](docs/evidence/README.md)
 
 ## Short description
 
-Receiptor AI helps freelancers and treasurers convert receipt batches into an expense ledger they can trace. It reads images and PDFs, links extracted fields to the source and routes uncertain claims for review. Historical currency conversion and totals run in deterministic code. Users can correct fields, ask spending questions linked to receipts, and export a CSV from the same snapshot.
+Receiptor AI helps freelancers and treasurers convert receipt batches into an expense ledger they can trace. It reads images and PDFs, links extracted fields to the source and routes uncertain claims for review. Historical currency conversion and totals run in deterministic code. Users can correct fields, ask spending questions linked to receipts, and export both formats from the same snapshot.
 
 ## Three-minute demo
 
