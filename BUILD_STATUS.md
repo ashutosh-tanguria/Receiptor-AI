@@ -1,5 +1,23 @@
 # Receiptor AI build status
 
+## Local release checkpoint
+
+December 12, 2026, 17:25 IST. GitHub confirmed `main` at [`9838a8f`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/9838a8f). Engineering checkpoints [`c1993fb`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/c1993fb) and [`d1cd9bb`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/d1cd9bb) were pushed in the same fast-forward. The owner target is December 13 at 19:30 IST and the official cutoff is 21:00 IST. [Official event and PS-02 requirements](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2)
+
+| Gate | Result |
+| --- | --- |
+| A and B | Original receipt flows pass baseline and release checks. The blue-and-mint redesign was inspected on desktop, tablet and mobile viewports. The text attachment supplied the palette and hierarchy. A dashboard reference image was unavailable. |
+| C | Reconciliation supports labeled payment confirmations, dated history rows, mapped CSV imports, partial payments, source comparison and incoming refund evidence linked to verified credit notes. Three sources for the same INR 850 debit produce one INR 850 expense. |
+| D | Shared groups support manual and receipt-backed expenses, partial allocations, equal/exact/percentage/weighted/item splits, multiple payers, pending and confirmed settlements, advances, fund payments, reimbursements and fund returns. A group uses one original currency. |
+| E and F | Installed-browser capture paths, offline reconnect shell and optional Telegram pairing are implemented. The assistant uses authorized deterministic receipt, payment and group results. Workspace and group PDF/CSV exports share their respective canonical snapshots. Live bot and physical device QA remain open. |
+| G | Local preview is running at [localhost:3000](http://localhost:3000). A hosted PostgreSQL read-only connection succeeded. Hosted migration, deployments, webhook registration and judge smoke await explicit owner authorization. |
+| H | Local regression, browser and synthetic smoke evidence recorded. The three-minute storyboard and submission requirements are documented. Hosted judge verification, video recording and submission remain open. |
+
+- `scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q` exited 0 with 62 tests. Ruff lint/format, Next.js lint/typecheck/build and production npm audit exited 0. Playwright passed seven Chromium journeys in an isolated SQLite workspace with previously observed FX. Desktop mixed batch passed again after the PDF layout correction. A separate fresh six-file smoke used real Frankfurter USD/INR and EUR/INR rates and passed all seven assertions plus workspace isolation.
+- Local PostgreSQL upgraded version 3 to 7 twice, preserved a legacy workspace and checked RLS and Data API grants across 21 tables. Telegram webhook and polling tests used simulated API responses. Public services and hosted migrations remain pending.
+- Live Gemini matched 11/11 labels in all three risk-case arms. Single-pass used 3 calls, selective and always-verify each used 6, and all routed 3/3 cases to review. An independent live API path processed a synthetic receipt for INR 850.00, returned a cited provider-interpreted answer and exported the same fingerprint. The existing OCR regression matched 48/48 labels. OCR on six new layouts matched 35/37 labels and left one wallet amount and currency unresolved.
+- Supported screenshot and bank layouts still vary. Application-level group authentication, cross-currency obligations, automated policies, budgets and recurring-expense suggestions remain outside the current release. The local preview uses OCR mode. [Screenshots, report renders and redacted verification](docs/evidence/release/README.md) · [Owner handoff](OWNER_SETUP.md) · [Submission handoff](SUBMISSION_HANDOFF.md)
+
 ## Blue-and-mint design and receipt reconciliation
 
 December 12, 2026, 16:38 IST. Baseline revision `a4bdf69` passed all 47 original backend tests. The official deadline is December 13 at 21:00 IST and the owner target is 19:30 IST. The supplied text describes the blue-and-mint reference. No separate reference image accompanied it.

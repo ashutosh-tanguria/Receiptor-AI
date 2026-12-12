@@ -1,0 +1,301 @@
+{
+  "mode": "local_ocr",
+  "inference_calls": 0,
+  "documents": 6,
+  "exact": 35,
+  "labels": 37,
+  "cases": [
+    {
+      "case": "marketplace-final",
+      "flags": [],
+      "ocr_lines": 9,
+      "payment_source_references": 0,
+      "comparisons": [
+        {
+          "name": "kind",
+          "expected": "invoice",
+          "actual": "invoice",
+          "exact": true
+        },
+        {
+          "name": "total",
+          "expected": "590.00",
+          "actual": "590.00",
+          "exact": true
+        },
+        {
+          "name": "currency",
+          "expected": "INR",
+          "actual": "INR",
+          "exact": true
+        }
+      ]
+    },
+    {
+      "case": "marketplace-order",
+      "flags": [
+        "MISSING_CATEGORY",
+        "DOCUMENT_KIND_REVIEW"
+      ],
+      "ocr_lines": 7,
+      "payment_source_references": 0,
+      "comparisons": [
+        {
+          "name": "kind",
+          "expected": "order_confirmation",
+          "actual": "order_confirmation",
+          "exact": true
+        },
+        {
+          "name": "total",
+          "expected": "1120.00",
+          "actual": "1120.00",
+          "exact": true
+        },
+        {
+          "name": "currency",
+          "expected": "INR",
+          "actual": "INR",
+          "exact": true
+        }
+      ]
+    },
+    {
+      "case": "wallet-screen",
+      "flags": [
+        "MISSING_TOTAL",
+        "MISSING_CURRENCY",
+        "MISSING_CATEGORY",
+        "DOCUMENT_KIND_REVIEW"
+      ],
+      "ocr_lines": 6,
+      "payment_source_references": 5,
+      "comparisons": [
+        {
+          "name": "kind",
+          "expected": "payment",
+          "actual": "payment",
+          "exact": true
+        },
+        {
+          "name": "payment_count",
+          "expected": 1,
+          "actual": 1,
+          "exact": true
+        },
+        {
+          "name": "payment[0].merchant",
+          "expected": "Juniper Cafe",
+          "actual": "Juniper Cafe",
+          "exact": true
+        },
+        {
+          "name": "payment[0].amount",
+          "expected": "275.50",
+          "actual": null,
+          "exact": false
+        },
+        {
+          "name": "payment[0].currency",
+          "expected": "INR",
+          "actual": null,
+          "exact": false
+        },
+        {
+          "name": "payment[0].status",
+          "expected": "successful",
+          "actual": "successful",
+          "exact": true
+        },
+        {
+          "name": "payment[0].direction",
+          "expected": "outgoing",
+          "actual": "outgoing",
+          "exact": true
+        }
+      ]
+    },
+    {
+      "case": "wallet-cropped",
+      "flags": [
+        "MISSING_DATE",
+        "MISSING_TOTAL",
+        "MISSING_CURRENCY",
+        "MISSING_CATEGORY",
+        "DOCUMENT_KIND_REVIEW"
+      ],
+      "ocr_lines": 6,
+      "payment_source_references": 5,
+      "comparisons": [
+        {
+          "name": "kind",
+          "expected": "payment",
+          "actual": "payment",
+          "exact": true
+        },
+        {
+          "name": "payment_count",
+          "expected": 1,
+          "actual": 1,
+          "exact": true
+        },
+        {
+          "name": "payment[0].amount",
+          "expected": "250.00",
+          "actual": "250.00",
+          "exact": true
+        },
+        {
+          "name": "payment[0].currency",
+          "expected": null,
+          "actual": null,
+          "exact": true
+        },
+        {
+          "name": "payment[0].date",
+          "expected": null,
+          "actual": null,
+          "exact": true
+        },
+        {
+          "name": "payment[0].status",
+          "expected": "pending",
+          "actual": "pending",
+          "exact": true
+        },
+        {
+          "name": "payment[0].direction",
+          "expected": "outgoing",
+          "actual": "outgoing",
+          "exact": true
+        }
+      ]
+    },
+    {
+      "case": "week-history",
+      "flags": [
+        "MISSING_DATE",
+        "MISSING_TOTAL",
+        "MISSING_CURRENCY",
+        "MISSING_CATEGORY",
+        "DOCUMENT_KIND_REVIEW"
+      ],
+      "ocr_lines": 14,
+      "payment_source_references": 18,
+      "comparisons": [
+        {
+          "name": "kind",
+          "expected": "history",
+          "actual": "history",
+          "exact": true
+        },
+        {
+          "name": "payment_count",
+          "expected": 3,
+          "actual": 3,
+          "exact": true
+        },
+        {
+          "name": "payment[0].amount",
+          "expected": "80.50",
+          "actual": "80.50",
+          "exact": true
+        },
+        {
+          "name": "payment[0].currency",
+          "expected": "INR",
+          "actual": "INR",
+          "exact": true
+        },
+        {
+          "name": "payment[0].status",
+          "expected": "successful",
+          "actual": "successful",
+          "exact": true
+        },
+        {
+          "name": "payment[0].direction",
+          "expected": "outgoing",
+          "actual": "outgoing",
+          "exact": true
+        },
+        {
+          "name": "payment[1].amount",
+          "expected": "80.50",
+          "actual": "80.50",
+          "exact": true
+        },
+        {
+          "name": "payment[1].currency",
+          "expected": "INR",
+          "actual": "INR",
+          "exact": true
+        },
+        {
+          "name": "payment[1].status",
+          "expected": "failed",
+          "actual": "failed",
+          "exact": true
+        },
+        {
+          "name": "payment[1].direction",
+          "expected": "outgoing",
+          "actual": "outgoing",
+          "exact": true
+        },
+        {
+          "name": "payment[2].amount",
+          "expected": "120.00",
+          "actual": "120.00",
+          "exact": true
+        },
+        {
+          "name": "payment[2].currency",
+          "expected": "INR",
+          "actual": "INR",
+          "exact": true
+        },
+        {
+          "name": "payment[2].status",
+          "expected": "successful",
+          "actual": "successful",
+          "exact": true
+        },
+        {
+          "name": "payment[2].direction",
+          "expected": "incoming",
+          "actual": "incoming",
+          "exact": true
+        }
+      ]
+    },
+    {
+      "case": "french-counter",
+      "flags": [
+        "TOTAL_MISMATCH"
+      ],
+      "ocr_lines": 7,
+      "payment_source_references": 0,
+      "comparisons": [
+        {
+          "name": "kind",
+          "expected": "receipt",
+          "actual": "receipt",
+          "exact": true
+        },
+        {
+          "name": "total",
+          "expected": "18.81",
+          "actual": "18.81",
+          "exact": true
+        },
+        {
+          "name": "currency",
+          "expected": "EUR",
+          "actual": "EUR",
+          "exact": true
+        }
+      ]
+    }
+  ]
+}

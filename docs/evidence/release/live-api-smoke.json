@@ -1,0 +1,24 @@
+{
+  "scope": "one synthetic PNG, actual configured AI routes, local storage",
+  "verified_total": "850.00",
+  "confirmed_tax": "40.48",
+  "assistant_interpretation": "provider",
+  "citations": 1,
+  "csv_and_assistant_fingerprint_match": true,
+  "usage": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "extract",
+      "status": "ok"
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "assistant",
+      "status": "ok"
+    }
+  ]
+}

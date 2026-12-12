@@ -28,3 +28,13 @@
 - Render PDF and CSV from the same authorized Decimal snapshot. Use fpdf2 with HarfBuzz and system DejaVu/Noto fonts for multilingual merchant names. Link rows to full source IDs in the report index. Keep both export formats private and attach the snapshot fingerprint. [fpdf2 Unicode support](https://py-pdf.github.io/fpdf2/Unicode.html)
 - Expose the workspace call cap and whether the shared service cap was reached. Keep per-workspace polling slow while idle and pause it for hidden tabs.
 - The continuation brief places the local PDF in scope ahead of deployment. Public hosting and hosted judge verification require owner authorization. Payment-source migration and matching follow the hosted core gate.
+
+## Local financial and capture release
+
+- The latest owner directive authorizes reconciliation, shared expenses and capture while public deployment is paused. The older extension order tied these features to the hosted gate. The local release uses the new order and preserves the seven mandatory judge flows.
+- The attachment includes a written design reference. The release uses its blue, mint and editorial serif direction. No image was available for comparison.
+- Source records stay separate from canonical contributions. A shared transaction identifier joins evidence only when the date, currency, direction, status and amount also agree. Coverage requires a user-confirmed link. Reconciliation and group membership leave merchant-spending arithmetic in the canonical ledger.
+- Allocations use integer minor units and stable largest remainders. A receipt can be partly assigned to one group. Entry statements record a single currency, and group obligations and cash transfers have a separate audit history. A saved source change can make an allocation stale.
+- The local release schema was tested through a PostgreSQL 3–7 upgrade with no production mutation. The configured hosted URI responded to a read-only connection. Hosted migration and smoke require owner authorization.
+- Telegram uses private chats, expiring pairing hashes, and idempotent job intake. Local polling and webhook input use the same adapter. Credentials are optional and the documented setup uses an authorized test chat. Browser share intake retains the file temporarily in service-worker memory and asks before upload. The offline cache contains only the public reconnect page.
+- On three high-risk synthetic cases, single-pass, selective and always-verify matched 11 of 11 labeled fields and agreed on review in all three cases. The two verification modes each used six calls per arm versus three for single pass. The earlier routine benchmark also found no gain from five extra always-verify calls. These measurements do not establish a general accuracy improvement.
