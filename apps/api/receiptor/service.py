@@ -29,6 +29,7 @@ from .fx import RETRY_DELAYS, fx_key, resolve_fx
 from .ledger import needed_rate
 from .pipeline import DocumentRuntime, build_graph
 from .providers import ProviderPool
+from .storage import StorageUnavailable
 
 LOG = logging.getLogger("receiptor")
 DEMO_FILES = (
@@ -251,7 +252,7 @@ class Service:
                     job.state = "retryable" if job.attempt < JOB_ATTEMPTS else "failed"
                     job.error = (
                         "private_storage_unavailable"
-                        if isinstance(exc, httpx.HTTPError)
+                        if isinstance(exc, (StorageUnavailable, httpx.HTTPError))
                         else ("document_processing_error")
                     )
                     job.claim_token = None

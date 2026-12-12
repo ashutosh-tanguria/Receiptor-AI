@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 from decimal import Decimal
 from pathlib import Path
 
@@ -99,6 +100,7 @@ def test_batch_to_csv_retry_restart_and_workspace_isolation(harness):
     assert "error" in invalid
     assert client.get(receipt, headers=stranger_access).status_code == 404
     assert client.get(f"{receipt}/preview/1", headers=stranger_access).status_code == 404
+    assert client.get(f"{receipt}/original", headers=stranger_access).status_code == 404
     assert client.post(f"{receipt}/retry", headers=stranger_access).status_code == 404
     assert client.get(f"/api/jobs/{first['job_id']}", headers=stranger_access).status_code == 404
     assert client.get(f"/api/workspaces/{workspace}/export", headers=stranger_access).status_code == 404
@@ -107,6 +109,9 @@ def test_batch_to_csv_retry_restart_and_workspace_isolation(harness):
     process_next(service)
     with TestClient(create_app(service.settings, start_worker=False)) as restarted:
         assert restarted.get(f"{receipt}/preview/1", headers=access).headers["content-type"] == "image/jpeg"
+        original = restarted.get(f"{receipt}/original", headers=access)
+        assert original.status_code == 200 and original.content == clean
+        assert original.headers["content-disposition"] == "attachment; filename*=UTF-8''clean.png"
         summary = restarted.get(f"/api/workspaces/{workspace}/analytics", headers=access).json()
         assert summary["totals"]["verified"] == "850.00"
         assert summary["counts"]["excluded"] == 1
@@ -129,6 +134,9 @@ def test_batch_to_csv_retry_restart_and_workspace_isolation(harness):
     export = client.get(f"/api/workspaces/{workspace}/export", headers=access)
     rows = list(csv.DictReader(io.StringIO(export.text)))
     assert rows[0]["category"] == "office"
+    assert rows[0]["arithmetic_check"] == "pass" and rows[0]["fx_source"] == "identity"
+    assert rows[0]["fx_requested_date"] == "2026-12-01"
+    assert rows[1]["duplicate_sources"] == first["receipt_id"]
     assert sum(Decimal(row["verified_contribution"] or 0) for row in rows) == 850
     assert export.headers["x-receipt-fingerprint"] == proof["fingerprint"] == summary["fingerprint"]
     assert [r["id"] for r in proof["included"]] == [first["receipt_id"]]
@@ -141,6 +149,88 @@ def test_batch_to_csv_retry_restart_and_workspace_isolation(harness):
     assert client.delete(f"/api/workspaces/{workspace}", headers=access).status_code == 202
     assert client.get(receipt, headers=access).status_code == 401
     service.cleanup()
+
+
+def test_readiness_rejects_public_storage_without_exposing_the_key(tmp_path, monkeypatch):
+    import httpx
+
+    flags = [True, False]
+    requests = []
+
+    def get(url, **kwargs):
+        requests.append(url)
+        assert kwargs["headers"] == {"apikey": "sb_secret_fixture"}
+        return httpx.Response(
+            200, request=httpx.Request("GET", url), json={"id": "receipts", "public": flags.pop(0)}
+        )
+
+    monkeypatch.setattr(httpx, "get", get)
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite:///{tmp_path / 'ready.sqlite'}",
+        supabase_url="https://fixture.supabase.co",
+        supabase_service_role_key="sb_secret_fixture",
+    )
+    with TestClient(create_app(settings, start_worker=False)) as client:
+        assert client.get("/health").status_code == 200
+        response = client.get("/ready")
+        assert response.status_code == 503 and response.json()["code"] == "storage_unavailable"
+        assert "sb_secret_fixture" not in response.text
+        assert client.get("/ready").json()["storage"] == "private_bucket"
+        assert client.get("/ready").status_code == 200
+    assert requests == ["https://fixture.supabase.co/storage/v1/bucket/receipts"] * 2
+
+
+def test_private_storage_original_round_trip_and_deletion_with_http_double(tmp_path, monkeypatch):
+    import httpx
+
+    from receiptor.storage import PrivateStorage
+
+    config = Settings(
+        _env_file=None,
+        database_url=f"sqlite:///{tmp_path / 'storage.sqlite'}",
+        supabase_url="https://fixture.supabase.co",
+        supabase_service_role_key="fixture-role",
+    )
+    app = create_app(config, start_worker=False)
+    service = app.state.service
+    objects = {}
+    real_client = httpx.Client
+
+    def storage_request(request):
+        assert request.headers["apikey"] == "fixture-role"
+        assert request.headers["Authorization"] == "Bearer fixture-role"
+        if request.method == "POST":
+            key = request.url.path.removeprefix("/storage/v1/object/receipts/")
+            objects[key] = request.content
+            return httpx.Response(200)
+        if request.method == "GET":
+            key = request.url.path.removeprefix("/storage/v1/object/authenticated/receipts/")
+            return httpx.Response(200, content=objects[key])
+        assert request.method == "DELETE" and request.url.path == "/storage/v1/object/receipts"
+        for key in json.loads(request.content)["prefixes"]:
+            objects.pop(key)
+        return httpx.Response(200)
+
+    transport = httpx.MockTransport(storage_request)
+    monkeypatch.setattr(PrivateStorage, "assert_private", lambda self: None)
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: real_client(transport=transport, **kwargs))
+    with TestClient(app) as client:
+        owner, auth = new(client)
+        stranger, stranger_auth = new(client)
+        raw = (FIXTURES / "clean_gst.png").read_bytes()
+        queued = upload(client, owner, auth, ("remote.png", raw, "image/png")).json()["files"][0]
+        path = f"/api/receipts/{queued['receipt_id']}/original"
+        assert client.get(path, headers=auth).content == raw and not objects
+        process_next(service)
+        assert objects == {f"{owner}/{queued['document_id']}": raw}
+        assert client.get(path, headers=stranger_auth).status_code == 404
+        assert client.get(path, headers=auth).content == raw
+        assert client.delete(f"/api/workspaces/{owner}", headers=auth).status_code == 202
+        assert client.get(path, headers=auth).status_code == 401
+        service.cleanup()
+        assert not objects
+        assert client.delete(f"/api/workspaces/{stranger}", headers=stranger_auth).status_code == 202
 
 
 def test_durable_attempts_fence_old_worker(harness):

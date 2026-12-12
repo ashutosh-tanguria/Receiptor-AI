@@ -4,7 +4,9 @@ import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import quote
 
+import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -46,7 +48,7 @@ from .schema import (
     normalize,
 )
 from .service import Service, configured_demo_files, make_preview
-from .storage import PrivateStorage
+from .storage import PrivateStorage, StorageUnavailable
 
 Auth = Annotated[str | None, Header(alias="Authorization")]
 
@@ -204,10 +206,16 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
     def ready():
         with db.session() as session:
             session.execute(text("SELECT 1"))
+        if service.storage.enabled:
+            try:
+                service.storage.assert_private()
+            except StorageUnavailable:
+                error(503, "storage_unavailable", "Private receipt storage is unavailable")
         return {
             "status": "ready",
             "ocr": ocr_installed(config),
             "ai_configured": bool(service.providers.routes()),
+            "storage": "private_bucket" if service.storage.enabled else "local_database",
             "mode": "configured_live" if config.public_mode else "local",
         }
 
@@ -396,6 +404,29 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             return Response(
                 stored.image if hasattr(stored, "image") else stored.data, media_type="image/jpeg"
             )
+
+    @api.get("/api/receipts/{receipt_id}/original")
+    def original(receipt_id: str, request: Request, authorization: Auth = None):
+        with db.session(write=True) as session:
+            workspace = owner(session, authorization)
+            receipt = scoped(session, Receipt, receipt_id, workspace)
+            document = scoped(session, Document, receipt.document_id, workspace)
+            throttle(session, request, "original-download", 60)
+            source = session.get(SourceBlob, document.id)
+        if source is not None:
+            content = source.data
+        elif document.remote:
+            try:
+                content = service.storage.get(f"{document.workspace_id}/{document.id}")
+            except httpx.HTTPError:
+                error(503, "storage_unavailable", "The original document is temporarily unavailable")
+        else:
+            error(404, "original_unavailable", "The original document is unavailable")
+        return Response(
+            content,
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(document.name, safe='')}"},
+        )
 
     @api.patch("/api/receipts/{receipt_id}")
     def edit(receipt_id: str, body: Correction, authorization: Auth = None):

@@ -31,6 +31,24 @@ def apply(engine):
                 connection.exec_driver_sql("REVOKE ALL ON TABLE receiptor_fx_attempts FROM PUBLIC")
             connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (2)"))
 
+        if 3 not in versions:
+            if engine.dialect.name == "postgresql":
+                roles = (
+                    connection.execute(
+                        text(
+                            "SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated', 'service_role') "
+                            "AND rolname <> current_user"
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                grantees = ", ".join(["PUBLIC", *(f'"{role}"' for role in roles)])
+                names = [table.name for table in Base.metadata.sorted_tables] + ["receiptor_schema_versions"]
+                for name in names:
+                    connection.exec_driver_sql(f'REVOKE ALL ON TABLE "{name}" FROM {grantees}')
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (3)"))
+
 
 if __name__ == "__main__":
     from .db import Database

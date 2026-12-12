@@ -188,6 +188,7 @@ def make_snapshot(session, workspace: Workspace) -> dict:
                 "category": value(receipt, "category"),
                 "converted": converted,
                 "inclusion": status,
+                "arithmetic": receipt.result.get("arithmetic"),
                 "fx": rate,
                 "flags": flags,
                 "duplicates": candidate,
@@ -301,6 +302,14 @@ def render_csv(snapshot: dict) -> str:
             "fx_date",
             "flags",
             "fingerprint",
+            "period_start",
+            "period_end",
+            "arithmetic_check",
+            "fx_requested_date",
+            "fx_source",
+            "fx_fetched_at",
+            "fx_providers",
+            "duplicate_sources",
         ]
     )
     for row in snapshot["rows"]:
@@ -324,6 +333,20 @@ def render_csv(snapshot: dict) -> str:
                 fx.get("observed_date"),
                 "|".join(row["flags"]),
                 snapshot["fingerprint"],
+                snapshot["period_start"],
+                snapshot["period_end"],
+                row.get("arithmetic"),
+                fx.get("requested_date"),
+                csv_text(fx.get("source")),
+                fx.get("fetched_at"),
+                csv_text(
+                    "|".join(
+                        item["key"]
+                        for item in fx.get("providers", [])
+                        if isinstance(item, dict) and isinstance(item.get("key"), str)
+                    )
+                ),
+                "|".join(item["receipt_id"] for item in row.get("duplicates", [])),
             ]
         )
     return buffer.getvalue()
