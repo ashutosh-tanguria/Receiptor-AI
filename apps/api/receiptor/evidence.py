@@ -36,6 +36,9 @@ CATEGORY_HINTS = {
     "office": r"stationery|office supplies|printing",
 }
 ITEM = re.compile(r"^(.{1,100}?)\s*[x×]\s*([\d.,]+)\s*@\s*([\d.,]+)\s*=\s*([\d.,]+)\s*$", re.IGNORECASE)
+PAYMENT_HEADING = re.compile(r"^payment (?:confirmation|successful|succeeded|failed|pending|declined)\b")
+HISTORY_HEADING = re.compile(r"^(?:payment|transaction) history\b")
+HISTORY_ROW = re.compile(r"\b(?:debit|credit)[^a-z]{1,6}(?:success(?:ful)?|failed|pending)\b")
 
 
 def simplify(value: str) -> str:
@@ -153,6 +156,18 @@ def good_line(line: dict) -> bool:
     return line["kind"] == "pdf_text" or line.get("score", 0) >= 65
 
 
+def source_payment_kind(lines: list[dict]) -> str | None:
+    text = {simplify(line["text"]) for line in lines if good_line(line)}
+    if (
+        any(HISTORY_HEADING.match(line) for line in text)
+        or sum(bool(HISTORY_ROW.search(line) and AMOUNT.search(line)) for line in text) >= 2
+    ):
+        return "history"
+    if any(PAYMENT_HEADING.match(line) for line in text):
+        return "payment"
+    return None
+
+
 def context_quote(quote: str, line: str) -> bool:
     return (
         not quote
@@ -193,6 +208,11 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
     fields = {}
     for name in FIELDS:
         field = getattr(extraction, name)
+        if field is None and name in ("subtotal", "tax"):
+            readings = [(value, line) for value, line in candidates.get(name, []) if good_line(line)]
+            if readings and all(same(name, readings[0][0], value) for value, _ in readings):
+                printed, line = readings[0]
+                field = Claim(value=printed, raw_text=printed, quote=line["text"][:300], page=line["page"])
         value = normalize(name, field.value) if field else None
         if value is None:
             fields[name] = field_status(reason="No unambiguous source value")
@@ -313,14 +333,7 @@ def local_extract(lines: list[dict]) -> Extraction:
         re.search(r"^refund\s+total|^credit\s+note", simplify(line["text"])) and good_line(line)
         for line in lines
     )
-    payment = any(
-        re.search(
-            r"^payment (?:successful|failed|pending|history)|^transaction history", simplify(line["text"])
-        )
-        and good_line(line)
-        for line in lines
-    )
-    kind = "payment" if payment else "refund" if refund else "receipt" if claims else "unknown"
+    kind = source_payment_kind(lines) or ("refund" if refund else "receipt" if claims else "unknown")
     tax_lines = " ".join(simplify(line["text"]) for _, line in candidates.get("tax", []))
     components = tax_components(lines)
     inclusive = ("inclusive" in tax_lines or "税込" in text) and "exclusive" not in tax_lines

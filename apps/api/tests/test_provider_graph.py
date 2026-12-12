@@ -8,8 +8,17 @@ from receiptor import pipeline
 from receiptor.config import Settings
 from receiptor.db import Database, Usage, Workspace, new_token
 from receiptor.documents import Page
-from receiptor.providers import ProviderPool, Route, failure
+from receiptor.providers import ProviderPool, Route, failure, gemini_output_schema
 from receiptor.schema import Claim, Extraction, Verification
+
+
+def test_gemini_schema_retains_structure_without_excess_decoder_constraints():
+    output = gemini_output_schema(Extraction.model_json_schema())
+    assert output["additionalProperties"] is False
+    assert output["properties"]["total"]["anyOf"][0]["$ref"] == "#/$defs/Claim"
+    assert "maxItems" not in output["properties"]["line_items"]
+    assert "maxLength" not in output["$defs"]["Claim"]["properties"]["quote"]
+    assert not failure(429, {}).retry
 
 
 def workspace_db(tmp_path, **values):
@@ -155,6 +164,38 @@ def test_long_backoff_skips_repeated_calls_for_model(tmp_path, monkeypatch):
             "rate_limited",
         )
     assert len(calls) == 1
+
+
+def test_unavailable_text_model_uses_the_configured_multimodal_model(tmp_path, monkeypatch):
+    config, db, workspace = workspace_db(
+        tmp_path,
+        ai_primary_provider="groq",
+        groq_api_key="fixture-key",
+        groq_vision_model="fixture/vision",
+        groq_text_model="fixture/retired",
+        openrouter_api_key="fixture-key",
+        openrouter_text_model="openrouter/free",
+        openrouter_vision_model="fixture/vision:free",
+    )
+    pool = ProviderPool(config, db)
+    calls = []
+    monkeypatch.setattr(pool, "discover", lambda _: ({"fixture/vision": {"context_window": 65536}}, None))
+
+    def complete(route, schema, prompt, pages):
+        calls.append(route.model)
+        assert not route.vision and not pages
+        return '{"document_kind":"receipt"}', {}
+
+    monkeypatch.setattr(pool, "request", complete)
+    result, issue = pool.generate(workspace, None, Extraction, "test", [], [], "assistant")
+    assert result and issue is None
+    assert calls == ["fixture/vision"]
+    assert [route.model for route in pool.routes(images=False) if route.provider == "openrouter"] == [
+        "fixture/vision:free"
+    ]
+    with db.session() as session:
+        usage = session.scalar(select(Usage))
+        assert usage.data["fallback_reason"] == "model_unavailable"
 
 
 def test_conditionally_rereads_once_and_requires_independent_evidence(monkeypatch):

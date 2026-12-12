@@ -80,6 +80,18 @@ def source(text, index, kind="ocr", page=1):
     return {"id": str(index), "page": page, "kind": kind, "text": text, "box": [1, 1, 2, 2], "score": 90}
 
 
+def test_missing_model_breakdown_cannot_hide_printed_total_mismatch():
+    lines = [source("Subtotal: 500.00", 1), source("Tax: 0.00", 2), source("TOTAL INR 580.00", 3)]
+    claims = Extraction(total=Claim(value="580.00"), currency=Claim(value="INR"), document_kind="receipt")
+    fields = match_fields(claims, lines, "model")
+    result = finance(fields, supported_metadata(claims, fields, lines))
+    assert fields["total"]["value"] == "580.00"
+    assert fields["tax"]["value"] == "0.00" and fields["tax"]["evidence_ref"] == "2"
+    assert result["expected"] == "500.00" and "TOTAL_MISMATCH" in result["flags"]
+    no_tax = match_fields(claims, [lines[0], lines[2]], "model")
+    assert no_tax["tax"]["value"] is None
+
+
 def test_model_quote_wrong_role_and_conflicting_page_stay_unresolved():
     subtotal = source("Subtotal INR 42.00", 1)
     claimed = Extraction(total=Claim(value="42.00", quote=subtotal["text"]), document_kind="receipt")

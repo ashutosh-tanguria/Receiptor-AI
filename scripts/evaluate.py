@@ -58,7 +58,7 @@ class PairedCalls:
 
 
 def discover_routes():
-    config = Settings()
+    config = Settings(database_url="sqlite:///:memory:", public_mode=False)
     pool = ProviderPool(config, Database(config))
     routes = [
         {
@@ -90,7 +90,8 @@ def evaluate(args, temp):
     live_metrics = {arm: {key: Counter() for key in KEYS} for arm in arms} if args.mode == "paired" else {}
     graph = build_graph(config, pool, lambda _: None, lambda _: None)
     samples = []
-    for name in SAMPLES[: args.limit]:
+    start = args.start - 1
+    for name in SAMPLES[start : start + args.limit]:
         raw = (BASE / "fixtures/samples" / name).read_bytes()
         mime, pages = inspect_document(raw, config.max_pdf_pages)
         with db.session(write=True) as session:
@@ -139,6 +140,7 @@ def evaluate(args, temp):
                 "provider_error": fields.get("provider_error"),
                 "review": fields["result"]["review"],
                 "flags": fields["result"]["flags"],
+                "arithmetic": fields["result"]["arithmetic"],
                 "elapsed_ms": round((time.monotonic() - started) * 1000),
                 "total_evidence": fields["fields"]["total"]["evidence_ref"] is not None,
                 "source_references": len(evidence_refs),
@@ -206,6 +208,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("ocr", "paired", "discover"), default="ocr")
     parser.add_argument("--limit", type=int, choices=range(1, len(SAMPLES) + 1), default=len(SAMPLES))
+    parser.add_argument(
+        "--start",
+        type=int,
+        choices=range(1, len(SAMPLES) + 1),
+        default=1,
+        help="Start at this synthetic fixture number (1-indexed)",
+    )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--synthetic-only", action="store_true")
     options = parser.parse_args()

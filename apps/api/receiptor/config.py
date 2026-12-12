@@ -49,6 +49,23 @@ class Settings(BaseSettings):
     def normalize_gemini_model(cls, value):
         return value.strip().removeprefix("models/") if isinstance(value, str) else value
 
+    @field_validator("supabase_url")
+    @classmethod
+    def normalize_supabase_url(cls, value):
+        if not value:
+            return value
+        url = urlsplit(value.strip())
+        if (
+            url.scheme not in ("http", "https")
+            or not url.hostname
+            or url.username is not None
+            or url.path.rstrip("/") not in ("", "/rest/v1", "/storage/v1")
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError("SUPABASE_URL must point to the project origin")
+        return f"{url.scheme}://{url.netloc}"
+
     @field_validator(
         "gemini_model",
         "groq_vision_model",

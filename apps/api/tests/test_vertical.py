@@ -9,11 +9,19 @@ from fastapi.testclient import TestClient
 
 from receiptor import fx
 from receiptor.config import Settings
+from receiptor.db import Database
 from receiptor.documents import evidence, ocr_installed, prepare
 from receiptor.evidence import local_extract, match_fields
 from receiptor.main import create_app
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "samples"
+
+
+def test_invalid_database_uri_error_omits_credentials():
+    with pytest.raises(ValueError, match="DATABASE_URL must be a complete") as error:
+        Database(Settings(_env_file=None, database_url="postgresql://postgres:synthetic-secret"))
+    assert "synthetic-secret" not in str(error.value)
+    assert error.value.__suppress_context__
 
 
 @pytest.fixture
@@ -168,7 +176,7 @@ def test_readiness_rejects_public_storage_without_exposing_the_key(tmp_path, mon
     settings = Settings(
         _env_file=None,
         database_url=f"sqlite:///{tmp_path / 'ready.sqlite'}",
-        supabase_url="https://fixture.supabase.co",
+        supabase_url="https://fixture.supabase.co/rest/v1",
         supabase_service_role_key="sb_secret_fixture",
     )
     with TestClient(create_app(settings, start_worker=False)) as client:
@@ -231,6 +239,25 @@ def test_private_storage_original_round_trip_and_deletion_with_http_double(tmp_p
         service.cleanup()
         assert not objects
         assert client.delete(f"/api/workspaces/{stranger}", headers=stranger_auth).status_code == 202
+
+
+def test_payment_confirmation_and_history_do_not_enter_receipt_totals(harness):
+    client, service = harness
+    workspace, auth = new(client)
+    names = ("clean_gst.png", "payment_success.png", "payment_history.png")
+    batch = upload(
+        client, workspace, auth, *((name, (FIXTURES / name).read_bytes(), "image/png") for name in names)
+    )
+    assert batch.status_code == 202
+    for _ in names:
+        process_next(service)
+    summary = client.get(f"/api/workspaces/{workspace}/analytics", headers=auth).json()
+    assert summary["totals"]["verified"] == "850.00"
+    assert summary["counts"]["payment_held"] == 2
+    for item, kind in zip(batch.json()["files"][1:], ("payment", "history"), strict=True):
+        receipt = client.get(f"/api/receipts/{item['receipt_id']}", headers=auth).json()
+        assert receipt["result"]["metadata"]["document_kind"] == kind
+        assert receipt["inclusion"] == "payment_held"
 
 
 def test_durable_attempts_fence_old_worker(harness):

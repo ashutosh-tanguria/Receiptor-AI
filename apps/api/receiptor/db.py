@@ -24,6 +24,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sq_insert
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from .config import Settings
@@ -166,7 +167,13 @@ class Usage(Base):
 
 class Database:
     def __init__(self, settings: Settings):
-        url = make_url(settings.database_url.replace("postgres://", "postgresql://", 1))
+        try:
+            dsn = settings.database_url.removeprefix("postgres://")
+            url = make_url("postgresql://" + dsn if dsn != settings.database_url else dsn)
+        except (ArgumentError, ValueError):
+            raise ValueError("DATABASE_URL must be a complete SQLite or PostgreSQL connection URI") from None
+        if url.get_backend_name() == "postgresql" and not (url.host or url.query.get("host")):
+            raise ValueError("DATABASE_URL must include a PostgreSQL host or Unix socket")
         if url.drivername == "postgresql":
             url = url.set(drivername="postgresql+psycopg")
         self.sqlite = url.get_backend_name() == "sqlite"

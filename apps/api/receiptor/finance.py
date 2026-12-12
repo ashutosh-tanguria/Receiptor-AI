@@ -1,6 +1,15 @@
 from decimal import ROUND_HALF_UP, Decimal
 
-from .evidence import ITEM, critical_candidates, good_line, parse_amount, same, simplify, tax_components
+from .evidence import (
+    ITEM,
+    critical_candidates,
+    good_line,
+    parse_amount,
+    same,
+    simplify,
+    source_payment_kind,
+    tax_components,
+)
 from .schema import CORE, MONEY, Extraction, exponent, number
 
 
@@ -105,26 +114,14 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
     good = [line for line in lines if good_line(line)]
     text = " ".join(simplify(line["text"]) for line in good)
     refund = any(simplify(line["text"]).startswith(("refund total", "credit note")) for line in good)
-    kind = extracted.document_kind
     # Conflicting source document type remains out of spend even if the model claims receipt.
-    if any(
-        simplify(line["text"]).startswith(
-            (
-                "payment successful",
-                "payment failed",
-                "payment pending",
-                "payment history",
-                "transaction history",
-            )
-        )
-        for line in good
-    ):
-        kind = "payment"
-    elif refund and kind in ("receipt", "refund"):
+    kind = source_payment_kind(good) or extracted.document_kind
+    if refund and kind in ("receipt", "refund"):
         kind = "refund"
     invoices = critical_candidates(good).get("invoice_number", [])
     if (
-        len({line["page"] for _, line in invoices}) > 1
+        kind not in ("payment", "history")
+        and len({line["page"] for _, line in invoices}) > 1
         and len({simplify(value) for value, _ in invoices}) > 1
     ):
         kind = "multiple"
@@ -177,6 +174,11 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
         fields[key]["status"] not in ("missing", "supported", "confirmed")
         for key in ("tax", "subtotal", "discount", "tip", "shipping", "service_charge", "rounding")
     )
+    printed_subtotal_and_tax = (
+        fields["subtotal"]["status"] == "supported"
+        and fields["tax"]["status"] == "supported"
+        and (inclusion != "unknown" or number(fields["tax"]["value"]) == 0)
+    )
     return {
         "document_kind": kind,
         "total_kind": "total" if fields["total"]["status"] == "supported" else extracted.total_kind,
@@ -184,7 +186,8 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
         "tax_inclusion": inclusion,
         "discount_application": discount,
         "line_basis": "gross" if inclusion == "inclusive" and items else "unknown",
-        "breakdown_complete": extracted.breakdown_complete and not uncertain_components,
+        "breakdown_complete": (extracted.breakdown_complete or printed_subtotal_and_tax)
+        and not uncertain_components,
         "line_items": items,
         "tax_components": [
             {"label": item["label"], "amount": item["amount"], "evidence_ref": item["line"]["id"]}

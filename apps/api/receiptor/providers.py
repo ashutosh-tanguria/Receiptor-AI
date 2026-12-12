@@ -52,9 +52,20 @@ class ProviderError(Exception):
         self.code, self.retry, self.delay = code, retry, delay
 
 
+def gemini_output_schema(node):
+    # Text and collection bounds are enforced again by Pydantic after generation.
+    # Including those bounds in constrained decoding makes the receipt schema too complex.
+    ignored = {"title", "default", "maxLength", "minLength", "maxItems", "minItems", "maximum", "minimum"}
+    if isinstance(node, dict):
+        return {key: gemini_output_schema(value) for key, value in node.items() if key not in ignored}
+    if isinstance(node, list):
+        return [gemini_output_schema(value) for value in node]
+    return node
+
+
 def failure(status: int, headers) -> ProviderError:
     if status == 429:
-        retry_after = headers.get("retry-after", "0.4")
+        retry_after = headers.get("retry-after", "30")
         try:
             wait = float(retry_after)
         except ValueError:
@@ -102,14 +113,12 @@ class ProviderPool:
                     )
                 continue
             vision_model = getattr(self.settings, f"{provider}_vision_model")
-            text_model = getattr(self.settings, f"{provider}_text_model") or vision_model
-            for capability, model, routes in ((True, vision_model, vision), (False, text_model, text)):
-                if (
-                    model
-                    and (images or not capability)
-                    and (provider != "openrouter" or model.endswith(":free"))
-                ):
-                    routes.append(Route(provider, model, key.get_secret_value(), capability))
+            text_model = getattr(self.settings, f"{provider}_text_model")
+            if images and vision_model and (provider != "openrouter" or vision_model.endswith(":free")):
+                vision.append(Route(provider, vision_model, key.get_secret_value(), True))
+            for model in dict.fromkeys((text_model, vision_model)):
+                if model and (provider != "openrouter" or model.endswith(":free")):
+                    text.append(Route(provider, model, key.get_secret_value(), False))
         return vision + text
 
     def discover(self, route: Route) -> tuple[dict, str | None]:
@@ -263,7 +272,7 @@ class ProviderPool:
                         contents=[types.Content(role="user", parts=parts)],
                         config=types.GenerateContentConfig(
                             response_mime_type="application/json",
-                            response_json_schema=schema.model_json_schema(),
+                            response_json_schema=gemini_output_schema(schema.model_json_schema()),
                             max_output_tokens=OUTPUT_LIMIT,
                             temperature=0.0,
                         ),
