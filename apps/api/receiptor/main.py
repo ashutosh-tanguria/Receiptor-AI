@@ -379,13 +379,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
         invalid_tax = body.tax is not None and (
             tax is None or tax < 0 or tax > amount or tax % units(currency)
         )
-        if (
-            amount % units(currency)
-            or invalid_tax
-            or body.category is not None
-            and values["category"] is None
-        ):
-            error(422, "invalid_expense", "Check the currency precision, category and optional tax")
+        if amount % units(currency) or invalid_tax:
+            error(422, "invalid_expense", "Check the currency precision and optional tax")
         fields = {
             key: field_status(
                 values[key], "high", "confirmed", "Entered by workspace user", source_kind="human", revision=1

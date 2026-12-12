@@ -43,7 +43,7 @@ class ExpenseReport(FPDF):
         self.multi_cell(self.epw, 5, text, new_x="LMARGIN", new_y="NEXT")
 
     def heading(self, text: str, size: int = 14):
-        if self.will_page_break(24):
+        if self.will_page_break(45):
             self.add_page()
         self.ln(3)
         self.set_font("DejaVu", "B", size)
@@ -178,10 +178,10 @@ def render_pdf(snapshot: dict) -> bytes:
                     "Reported",
                     "Known tax",
                     "FX source / rate / dates¹",
-                    "Source ID",
+                    "Ref.",
                 ),
                 [expense_cells(row, currency, references[row["id"]]) for row in expenses],
-                (22, 39, 23, 23, 24, 36, 13),
+                (21, 36, 25, 25, 24, 36, 13),
             )
     if verified:
         pdf.paragraph(
@@ -248,7 +248,7 @@ def render_pdf(snapshot: dict) -> bytes:
     if rows:
         pdf.heading("Source index")
         pdf.grid(
-            ("Ref.", "Source ID", "Original filename", "Pages", "Revision"),
+            ("Ref.", "Source ID", "Original filename", "Pages", "Rev."),
             [
                 (references[row["id"]], row["id"], row["filename"], str(row["pages"]), str(row["revision"]))
                 for row in rows

@@ -823,7 +823,6 @@ def test_manual_expense_is_canonical_scoped_and_idempotent(harness):
         "total": "100.00",
         "currency": "INR",
         "date": "2026-12-09",
-        "category": "travel",
     }
     saved = client.post(f"{path}/expenses/manual", headers=auth, json=body)
     assert saved.status_code == 201
@@ -837,6 +836,7 @@ def test_manual_expense_is_canonical_scoped_and_idempotent(harness):
     detail = client.get(f"/api/receipts/{receipt}", headers=auth).json()
     assert detail["source_type"] == "manual"
     assert detail["fields"]["total"]["status"] == "confirmed"
+    assert detail["fields"]["category"]["value"] == "other"
     assert not detail["fields"]["total"]["evidence_ref"]
     assert detail["tax"] is None
     original = client.get(f"/api/receipts/{receipt}/original", headers=auth).json()

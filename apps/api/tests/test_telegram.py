@@ -155,3 +155,65 @@ def test_telegram_pairing_uploads_reports_and_revocation(tmp_path):
         hook(12, photo=[{"file_id": "revoked-photo", "file_size": PNG.stat().st_size}])
         assert len(files) == 3
     transport.http.close()
+
+
+def test_polling_consumer_recovers_pairing_and_deduplicates_after_restart(tmp_path):
+    import pytest
+
+    from receiptor.telegram import TelegramCapture
+    from receiptor.telegram_poll import run
+
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite:///{tmp_path / 'poll.sqlite'}",
+        telegram_enabled=True,
+        telegram_mode="polling",
+        telegram_bot_token=TOKEN,
+        telegram_bot_username="ReceiptorTestBot",
+    )
+    first_app = create_app(settings, start_worker=False)
+    with TestClient(first_app) as client:
+        path, auth = workspace(client)
+        pairing = client.post(f"{path}/telegram/pair", headers=auth).json()
+        code = parse_qs(urlsplit(pairing["url"]).query)["start"][0]
+        assert client.post("/api/telegram/webhook", headers=VERIFICATION, json=payload(1)).status_code == 404
+
+    class PollTransport:
+        def __init__(self, batches):
+            self.batches = iter(batches)
+            self.offsets = []
+            self.responses = []
+
+        def call(self, method, data, **params):
+            assert method == "getUpdates"
+            self.offsets.append(data.get("offset"))
+            try:
+                return next(self.batches)
+            except StopIteration:
+                raise KeyboardInterrupt from None
+
+        def deliver(self, reply):
+            self.responses.append(reply.text)
+
+        def file(self, identifier, cap):
+            assert identifier == "poll-photo"
+            assert PNG.stat().st_size < cap
+            return PNG.read_bytes()
+
+    pairing_update = payload(101, text="/start " + code)
+    photo_update = payload(102, photo=[{"file_id": "poll-photo"}])
+    first_transport = PollTransport([[pairing_update, photo_update]])
+    with pytest.raises(KeyboardInterrupt):
+        run(TelegramCapture(first_app.state.service, first_transport))
+    assert first_transport.offsets == [None, 103]
+    assert len(first_transport.responses) == 2
+
+    restarted = create_app(settings, start_worker=False)
+    with TestClient(restarted) as client:
+        transport = PollTransport([[photo_update]])
+        with pytest.raises(KeyboardInterrupt):
+            run(TelegramCapture(restarted.state.service, transport))
+        assert transport.offsets == [None, 103]
+        assert not transport.responses
+        rows = client.get(f"{path}/analytics", headers=auth).json()["rows"]
+        assert len(rows) == 1 and rows[0]["job"]["state"] == "queued"

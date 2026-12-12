@@ -26,7 +26,7 @@ export function UploadBox({upload, demo, busy}: {upload: (files: File[]) => void
   </div>;
 }
 
-type ManualEntry = {request_key: string; merchant: string; date: string; currency: string; total: string; tax: string | null; category: string | null};
+type ManualEntry = {request_key: string; merchant: string; date: string; currency: string; total: string; tax: string | null; category: string};
 
 function ManualForm({currency, busy, save}: {currency: string; busy: boolean; save:(entry:ManualEntry) => Promise<boolean>}) {
   const [merchant, setMerchant] = useState("");
@@ -34,14 +34,14 @@ function ManualForm({currency, busy, save}: {currency: string; busy: boolean; sa
   const [code, setCode] = useState(currency);
   const [total, setTotal] = useState("");
   const [tax, setTax] = useState("");
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useState("other");
   const [key, setKey] = useState("");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     const request_key = key || crypto.randomUUID();
     setKey(request_key);
-    if (await save({request_key,merchant,date,currency:code,total,tax:tax || null,category:category || null})) {
+    if (await save({request_key,merchant,date,currency:code,total,tax:tax || null,category})) {
       setMerchant("");setTotal("");setTax("");setKey("");
     }
   }
@@ -55,8 +55,7 @@ function ManualForm({currency, busy, save}: {currency: string; busy: boolean; sa
         <label>Currency<select value={code} onChange={event => setCode(event.target.value)}>{currencies.map(value => <option key={value}>{value}</option>)}</select></label>
         <label>Total<input required inputMode="decimal" value={total} onChange={event => setTotal(event.target.value)}/></label>
         <label>Tax<input inputMode="decimal" value={tax} onChange={event => setTax(event.target.value)}/></label>
-        <label>Category<select value={category} onChange={event => setCategory(event.target.value)}><option value="">Uncategorized</option>
-          {categories.map(value => <option key={value}>{value}</option>)}</select></label>
+        <label>Category<select value={category} onChange={event => setCategory(event.target.value)}>{categories.map(value => <option key={value}>{value}</option>)}</select></label>
       </div><div><button className="button primary" disabled={busy}>Record expense</button></div>
     </form>
   </details>;

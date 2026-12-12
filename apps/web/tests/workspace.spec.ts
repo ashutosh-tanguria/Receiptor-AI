@@ -76,6 +76,7 @@ test("desktop mixed batch, verification, proof, query and CSV from fresh local w
   await page.getByRole("button", { name:/Demo Garden Cafe/ }).click();
   await expect(page.getByRole("heading", { name:"Verification Studio" })).toBeVisible();
   await page.getByRole("button", { name:"Reports", exact:true }).click();
+  await screenshot(page,"release-reports.png");
   const [file] = await Promise.all([
     page.waitForEvent("download"),
     page.getByRole("button", {name:"Download CSV", exact:true}).click(),

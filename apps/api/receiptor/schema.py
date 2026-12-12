@@ -158,7 +158,7 @@ class ManualExpense(StrictModel):
     date: str = Field(min_length=10, max_length=10)
     currency: str = Field(min_length=3, max_length=3)
     total: str = Field(min_length=1, max_length=22)
-    category: str | None = Field(None, max_length=32)
+    category: Category = "other"
     tax: str | None = Field(None, max_length=22)
 
 
