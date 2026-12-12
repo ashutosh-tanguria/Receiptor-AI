@@ -230,6 +230,7 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
 
     from PIL import Image, ImageDraw, ImageFont
 
+    from receiptor.db import Audit, Receipt
     from receiptor.documents import ocr_installed
 
     fixtures = PNG.parent
@@ -314,6 +315,15 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
         automatic = [audit for audit in row["audit"] if audit["kind"] == "automatic_verification"]
         assert len(automatic) == 1
         assert automatic[0]["data"]["evidence"]["total"] == row["fields"]["total"]["evidence_ref"]
+        with service.db.session(write=True) as db:
+            legacy = db.get(Receipt, receipt)
+            legacy.result = {**legacy.result, "flags": ["MISSING_CATEGORY"]}
+            db.query(Audit).filter_by(receipt_id=receipt, kind="automatic_verification").delete()
+        service.finalize_verifications()
+        service.finalize_verifications()
+        legacy_row = detail(receipt)
+        assert legacy_row["inclusion"] == "verified"
+        assert sum(event["kind"] == "automatic_verification" for event in legacy_row["audit"]) == 1
         assert (
             client.patch(
                 f"/api/receipts/{receipt}",
@@ -355,8 +365,6 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
         with monkeypatch.context() as patch:
             patch.setattr("receiptor.documents.reread_wallet_currency", lambda *_: 0)
             process()
-        from receiptor.db import Receipt
-
         with service.db.session(write=True) as db:
             legacy = db.get(Receipt, incoming)
             legacy.result = {

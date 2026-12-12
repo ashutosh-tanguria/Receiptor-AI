@@ -1,0 +1,32 @@
+{
+  "frontend": "new notification UI present",
+  "backend": "ready with private storage and Telegram outbox",
+  "financial_total": "INR 45.00 automatically verified",
+  "credit": "INR 5000.00 incoming, held outside spending",
+  "preferences": "authorized read/write",
+  "authorized_original_matches": true,
+  "unauthorized_receipt_denied": true,
+  "same_fingerprint_for_assistant_and_csv": true,
+  "assistant": "provider",
+  "usage": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "purpose": "extract",
+      "status": "ok"
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "purpose": "extract",
+      "status": "ok"
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "purpose": "assistant",
+      "status": "ok"
+    }
+  ],
+  "live_bot_delivery": "untested; isolated synthetic workspace has no Telegram pairing"
+}

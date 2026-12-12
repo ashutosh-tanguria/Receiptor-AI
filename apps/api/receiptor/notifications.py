@@ -147,7 +147,7 @@ def schedule_summary(db, session, workspace, now):
     if not channel_enabled(preferences, "summary") or not binding_for(session, workspace.id):
         return
     snapshot = make_snapshot(session, workspace)
-    workspace_period = f"{workspace.period_start or 'any start'} to {workspace.period_end or 'today'}"
+    workspace_period = f"{workspace.period_start or 'any start'} to {workspace.period_end or 'any end'}"
     # This is a snapshot of the selected reporting period, with a daily or weekly delivery cadence.
     enqueue_notification(
         db,

@@ -250,6 +250,8 @@ Dependency versions are pinned by the [frontend lockfile](apps/web/package-lock.
 
 ## Verification and benchmarks
 
+The financial verification and Telegram release passed **64 backend tests**, **eight Chromium journeys**, frontend lint, type checking and production build, and a PostgreSQL migration from schema 7 to 8. A live Render and Vercel smoke verified spending, credit exclusion, notification preference authorization, private originals, a cited Gemini answer and matching CSV. Bot delivery, replay and rate limits were exercised with a simulated Telegram API. [Build status](BUILD_STATUS.md) · [Hosted smoke evidence](docs/evidence/release/hosted-automation-smoke.json)
+
 Release verification on **December 12, 2026** passed **62 backend tests** and **seven Chromium journeys**. Next.js lint, type checking and production build, Ruff lint and format checks, and the production npm audit completed successfully. A fresh checkout also passed locked dependency installation, the 62 backend tests, and frontend lint, type checking and build. The fresh six-file API smoke passed seven assertions plus workspace isolation and retrieved live USD/INR and EUR/INR observations. The browser suite used isolated local OCR with previously observed FX. Telegram pairing, polling, webhook authentication and replay tests used simulated Bot API responses. [Release evidence](docs/evidence/release/README.md) · [Fresh smoke results](docs/evidence/release/fresh-smoke.json)
 
 | Evaluation | Actual result |

@@ -324,7 +324,7 @@ class Service:
             )
         )
 
-    def record_automatic_receipt(self, session, receipt, row):
+    def record_automatic_receipt(self, session, receipt, row, *, notify=True):
         reasons = [
             "Merchant, date, total and currency matched independent document evidence.",
             "Printed arithmetic reconciled."
@@ -335,6 +335,8 @@ class Service:
         self._audit_automatic(
             session, receipt, reasons, {field: receipt.fields[field]["evidence_ref"] for field in CORE}
         )
+        if not notify:
+            return
         category = receipt.fields.get("category", {})
         label = (
             "Uncategorized" if not category.get("value") else f"{category['value'].capitalize()} (inferred)"
@@ -569,10 +571,14 @@ class Service:
             resolve_fx(self.db, *missing, self.settings.fx_max_stale_days)
         return missing is not None
 
-    def finalize_available_fx(self):
+    def finalize_verifications(self):
         with self.db.session(write=True) as session:
             pending = Receipt.result["awaiting_automatic_fx"].as_boolean().is_(True)
-            workspace_ids = session.scalars(select(Receipt.workspace_id).where(pending).distinct()).all()
+            legacy = Receipt.result["flags"].as_string().contains("MISSING_CATEGORY") & (
+                Receipt.result["legacy_category_checked"].as_boolean().is_not(True)
+            )
+            candidates = pending | legacy
+            workspace_ids = session.scalars(select(Receipt.workspace_id).where(candidates).distinct()).all()
             for workspace_id in workspace_ids:
                 workspace = session.scalar(
                     select(Workspace)
@@ -582,14 +588,27 @@ class Service:
                 if not workspace:
                     continue
                 snapshot = make_snapshot(session, workspace)
-                remaining = {row["id"]: row for row in snapshot["rows"] if row["fx"]}
+                rows = {row["id"]: row for row in snapshot["rows"]}
                 for receipt in session.scalars(
-                    select(Receipt).where(Receipt.workspace_id == workspace_id, pending)
+                    select(Receipt).where(Receipt.workspace_id == workspace_id, candidates)
                 ):
-                    if row := remaining.get(receipt.id):
-                        receipt.result = {**receipt.result, "awaiting_automatic_fx": False}
-                        if row["financial_ready"]:
-                            self.record_automatic_receipt(session, receipt, row)
+                    row = rows[receipt.id]
+                    result = dict(receipt.result)
+                    if "MISSING_CATEGORY" in result.get("flags", []):
+                        result["legacy_category_checked"] = True
+                    source_backed = all(
+                        (field := receipt.fields.get(key, {})).get("status") == "supported"
+                        and field.get("evidence_ref")
+                        for key in CORE
+                    )
+                    accepted = row["financial_ready"] and source_backed
+                    result["awaiting_automatic_fx"] = bool(accepted and not row["fx"])
+                    if result != receipt.result:
+                        receipt.result = result
+                    if accepted and row["fx"]:
+                        self.record_automatic_receipt(
+                            session, receipt, row, notify=not result.get("legacy_category_checked")
+                        )
 
     def run(self):
         next_cleanup = next_fx = next_delivery = next_summary = 0.0
@@ -620,7 +639,7 @@ class Service:
                 if time.monotonic() >= next_fx:
                     next_fx = time.monotonic() + 4
                     self.catch_up_fx()
-                    self.finalize_available_fx()
+                    self.finalize_verifications()
             except Exception as exc:  # noqa: BLE001 - keep the durable worker alive
                 LOG.warning("Background poll paused (%s)", type(exc).__name__)
             self.wake.wait(1.5)
