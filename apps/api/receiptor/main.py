@@ -20,6 +20,7 @@ from .config import Settings
 from .db import (
     JOB_ATTEMPTS,
     Audit,
+    Counter,
     Database,
     Document,
     FXAttempt,
@@ -38,6 +39,7 @@ from .finance import finance, financial_view
 from .fx import RETRY_DELAYS, fx_key
 from .ledger import duplicate_candidates, make_snapshot, needed_rate, render_csv, rows_for
 from .providers import ProviderPool
+from .reports import render_pdf
 from .schema import (
     Correction,
     DuplicateDecision,
@@ -363,6 +365,18 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 )
             ]
             snapshot["usage"] = usages
+            day = datetime.now(UTC).date().isoformat()
+            workspace_cap = config.ai_workspace_call_cap
+            workspace_counter = session.get(Counter, f"ai:{workspace.id}:{day}")
+            global_counter = session.get(Counter, f"ai:global:{day}")
+            snapshot["call_budget"] = {
+                "used": workspace_counter.count if workspace_counter else 0,
+                "cap": workspace_cap,
+                "service_limit_reached": (
+                    (global_counter.count if global_counter else 0) >= config.ai_global_daily_call_cap
+                ),
+                "enabled": bool(service.providers.routes()) and not workspace.demo,
+            }
             return snapshot
 
     @api.get("/api/receipts/{receipt_id}")
@@ -660,16 +674,18 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
 
     @api.get("/api/workspaces/{workspace_id}/export")
     def export(
-        workspace_id: str, format: Annotated[str, Query(pattern="^csv$")] = "csv", authorization: Auth = None
+        workspace_id: str,
+        format: Annotated[str, Query(pattern="^(csv|pdf)$")] = "csv",
+        authorization: Auth = None,
     ):
         with db.session() as session:
             workspace = owner(session, authorization, workspace_id)
             snapshot = make_snapshot(session, workspace)
         return Response(
-            render_csv(snapshot),
-            media_type="text/csv",
+            render_pdf(snapshot) if format == "pdf" else render_csv(snapshot),
+            media_type="application/pdf" if format == "pdf" else "text/csv",
             headers={
-                "Content-Disposition": 'attachment; filename="receiptor-ledger.csv"',
+                "Content-Disposition": f'attachment; filename="receiptor-ledger.{format}"',
                 "X-Receipt-Fingerprint": snapshot["fingerprint"],
             },
         )

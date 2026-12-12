@@ -38,11 +38,12 @@ SAMPLES = (
 
 
 class PairedCalls:
-    """Use the same primary reply for both arms of one document."""
+    """Reuse the same primary reply across strategies for each synthetic fixture."""
 
     def __init__(self, pool):
         self.pool = pool
         self.primaries = {}
+        self.aliases = {}
 
     def routes(self):
         return self.pool.routes()
@@ -50,11 +51,12 @@ class PairedCalls:
     def generate(self, workspace, receipt, schema, prompt, pages, lines, purpose):
         if purpose != "extract":
             return self.pool.generate(workspace, receipt, schema, prompt, pages, lines, purpose)
-        if receipt not in self.primaries:
-            self.primaries[receipt] = self.pool.generate(
+        key = self.aliases.get(receipt, receipt)
+        if key not in self.primaries:
+            self.primaries[key] = self.pool.generate(
                 workspace, receipt, schema, prompt, pages, lines, purpose
             )
-        return self.primaries[receipt]
+        return self.primaries[key]
 
 
 def discover_routes():
@@ -86,6 +88,8 @@ def evaluate(args, temp):
         session.add(owner)
         session.flush()
     arms = ["single", "selective"] if args.mode == "paired" else ["ocr"]
+    if args.mode == "paired" and args.always_verify:
+        arms.append("always")
     metrics = {arm: {key: Counter() for key in KEYS} for arm in arms}
     live_metrics = {arm: {key: Counter() for key in KEYS} for arm in arms} if args.mode == "paired" else {}
     graph = build_graph(config, pool, lambda _: None, lambda _: None)
@@ -103,6 +107,25 @@ def evaluate(args, temp):
             receipt = Receipt(workspace_id=owner.id, document_id=document.id)
             session.add(receipt)
             session.flush()
+        ids = dict.fromkeys(arms, receipt.id)
+        if "always" in arms:
+            # A separate record preserves the production one-reread cap for each arm.
+            with db.session(write=True) as session:
+                comparison = Document(
+                    workspace_id=owner.id,
+                    name=name,
+                    mime=mime,
+                    pages=pages,
+                    sha256="evaluation",
+                    size=len(raw),
+                )
+                session.add(comparison)
+                session.flush()
+                always = Receipt(workspace_id=owner.id, document_id=comparison.id)
+                session.add(always)
+                session.flush()
+            ids["always"] = always.id
+            pool.aliases[always.id] = receipt.id
         results = {}
         for arm in arms:
             started = time.monotonic()
@@ -112,7 +135,7 @@ def evaluate(args, temp):
                     "strategy": arm,
                     "demo": arm == "ocr",
                     "workspace": owner.id,
-                    "receipt": receipt.id,
+                    "receipt": ids[arm],
                 },
                 context=DocumentRuntime(raw),
             )
@@ -138,6 +161,7 @@ def evaluate(args, temp):
                 "expected": expected,
                 "source": fields["source"],
                 "provider_error": fields.get("provider_error"),
+                "verification_error": fields.get("verification_error"),
                 "review": fields["result"]["review"],
                 "flags": fields["result"]["flags"],
                 "arithmetic": fields["result"]["arithmetic"],
@@ -153,9 +177,16 @@ def evaluate(args, temp):
                     "model": call.model,
                     "purpose": call.purpose,
                     "outcome": call.status,
+                    "arm": "shared"
+                    if call.purpose == "extract"
+                    else "always"
+                    if call.receipt_id != receipt.id
+                    else "selective",
                     **call.data,
                 }
-                for call in session.scalars(select(Usage).where(Usage.receipt_id == receipt.id))
+                for call in session.scalars(
+                    select(Usage).where(Usage.receipt_id.in_(set(ids.values()))).order_by(Usage.created)
+                )
             ]
         samples.append({"file": name, "family": ground[name]["family"], "results": results, "calls": calls})
         samples[-1]["split"] = ground[name]["split"]
@@ -170,12 +201,7 @@ def evaluate(args, temp):
             "unresolved_references": sum(item["unresolved_references"] for item in results),
         }
         if arm in live_metrics:
-            calls = [
-                call
-                for row in samples
-                for call in row["calls"]
-                if arm == "selective" or call["purpose"] == "extract"
-            ]
+            calls = [call for row in samples for call in row["calls"] if call["arm"] in ("shared", arm)]
             timings = [call["ms"] for call in calls if call.get("ms") is not None]
             summary[arm].update(
                 live_model_fields=live_metrics[arm],
@@ -194,12 +220,13 @@ def evaluate(args, temp):
         "mode": args.mode,
         "set": "synthetic regression; used during development",
         "fixture_count": len(samples),
+        "actual_provider_attempts": sum(len(item["calls"]) for item in samples),
         "summary": summary,
         "samples": samples,
         "notes": [
             "No fixture data is written to the ledger. Null and wrong non-null predictions are counted.",
-            "OCR timing includes page preparation. Paired selective timing reuses the single-pass reply.",
-            "Independent held-out evaluation and always-verify baseline are not included.",
+            "OCR timing includes page preparation. Arm call counts each include the shared primary.",
+            "Independent held-out evaluation is outside this supplied synthetic benchmark.",
         ],
     }
 
@@ -214,6 +241,9 @@ if __name__ == "__main__":
         choices=range(1, len(SAMPLES) + 1),
         default=1,
         help="Start at this synthetic fixture number (1-indexed)",
+    )
+    parser.add_argument(
+        "--always-verify", action="store_true", help="Include the always-reread arm in paired mode"
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--synthetic-only", action="store_true")

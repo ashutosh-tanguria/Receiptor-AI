@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
+import pypdfium2 as pdfium
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -156,6 +157,7 @@ def run(args):
                 client.get(preview).status_code == 401
                 and client.get(preview, headers=other_auth).status_code == 404
                 and client.get(f"{api}/export", headers=other_auth).status_code == 404
+                and client.get(f"{api}/export?format=pdf", headers=other_auth).status_code == 404
                 and client.get(preview, headers=auth).status_code == 200,
                 "Preview isolation failed",
             )
@@ -221,6 +223,18 @@ def run(args):
                 == answer["fingerprint"],
                 "Snapshot mismatch",
             )
+            report = client.get(f"{api}/export?format=pdf", headers=auth).raise_for_status()
+            check(report.headers["x-receipt-fingerprint"] == snap["fingerprint"], "PDF fingerprint mismatch")
+            with pdfium.PdfDocument(report.content) as pdf:
+                report_text = " ".join(
+                    " ".join(page.get_textpage().get_text_bounded().split()) for page in pdf
+                )
+            check(
+                f"{snap['currency']} {snap['totals']['verified']}" in report_text
+                and snap["fingerprint"] in report_text
+                and "Source index" in report_text,
+                "PDF snapshot contents mismatch",
+            )
             return {
                 "checks": {
                     "J1_fresh_files": "pass",
@@ -229,6 +243,7 @@ def run(args):
                     "J4_correction": "pass",
                     "J5_assistant": "pass",
                     "J6_csv": "pass",
+                    "J6_pdf": "pass",
                 },
                 "require_live": args.require_live,
                 "api": args.api,

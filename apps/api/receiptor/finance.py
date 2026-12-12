@@ -36,24 +36,35 @@ VALID_GST_GROUPS = (set(), {"cgst", "sgst"}, {"cgst", "utgst"}, {"igst"})
 ADJUSTMENTS = ("tip", "service_charge", "shipping", "rounding")
 
 
+def distinct_tax_rows(left: dict, right: dict) -> bool:
+    a, b = left.get("source_region"), right.get("source_region")
+    return bool(a and b and (left["page"] != right["page"] or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1]))
+
+
 def tax_summary(fields: dict, metadata: dict, minor: Decimal | None) -> dict:
     printed_field = fields.get("tax", {})
     printed = number(printed_field.get("value"))
     components = metadata.get("tax_components", [])
     accepted = [part for part in components if part.get("status", "supported") in ("supported", "confirmed")]
-    known = list(
-        {
-            (part["label"], number(part.get("rate")), number(part["amount"])): part for part in accepted
-        }.values()
-    )
-    groups = defaultdict(set)
+    known = accepted
+    groups = defaultdict(list)
     for part in known:
-        groups[part["label"], number(part.get("rate"))].add(number(part["amount"]))
+        groups[part["label"], number(part.get("rate"))].append(part)
     gst = {part["label"] for part in components} & GST_TYPES
     invalid_amount = any(
-        amount is None or (minor and amount % minor) for group in groups.values() for amount in group
+        (amount := number(part.get("amount"))) is None or (minor and amount % minor) for part in known
     )
-    conflicting_keys = {key for key, amounts in groups.items() if len(amounts) > 1}
+    conflicting_keys = {
+        key
+        for key, parts in groups.items()
+        if any(
+            number(part["amount"]) != number(other["amount"])
+            and "confirmed" not in (part.get("status"), other.get("status"))
+            and not distinct_tax_rows(part, other)
+            for i, part in enumerate(parts)
+            for other in parts[:i]
+        )
+    }
     labels_conflict = bool(conflicting_keys)
     total = number(fields.get("total", {}).get("value"))
     too_large = (
@@ -64,9 +75,8 @@ def tax_summary(fields: dict, metadata: dict, minor: Decimal | None) -> dict:
             and abs(printed) > abs(total)
             or any(
                 abs(amount) > abs(total)
-                for group in groups.values()
-                for amount in group
-                if amount is not None
+                for part in known
+                if (amount := number(part.get("amount"))) is not None
             )
         )
     )
@@ -396,6 +406,7 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
                 ),
                 "evidence_ref": line["id"],
                 "page": line["page"],
+                "source_region": line.get("box"),
                 "quote": line["text"],
                 "also_component": entry.get("also_component", False),
             }

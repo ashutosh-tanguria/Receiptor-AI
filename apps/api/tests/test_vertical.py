@@ -4,6 +4,7 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
+import pypdfium2 as pdfium
 import pytest
 from fastapi.testclient import TestClient
 
@@ -112,6 +113,10 @@ def test_batch_to_csv_retry_restart_and_workspace_isolation(harness):
     assert client.post(f"{receipt}/retry", headers=stranger_access).status_code == 404
     assert client.get(f"/api/jobs/{first['job_id']}", headers=stranger_access).status_code == 404
     assert client.get(f"/api/workspaces/{workspace}/export", headers=stranger_access).status_code == 404
+    assert (
+        client.get(f"/api/workspaces/{workspace}/export?format=pdf", headers=stranger_access).status_code
+        == 404
+    )
     assert client.get("/api/proofs/verified").status_code == 401
     process_next(service)
     process_next(service)
@@ -435,6 +440,14 @@ def test_tax_correction_refunds_filters_and_reporting_share_snapshot(harness, mo
         Decimal(row["verified_tax_contribution"]) for row in csv_rows if row["verified_tax_contribution"]
     ) == Decimal("2.35")
     assert sum(map(Decimal, json.loads(csv_rows[0]["verified_tax_breakdown"]).values())) == Decimal("2.35")
+    report = client.get(api + "/export?format=pdf", headers=access)
+    assert report.status_code == 200, report.text[:100]
+    assert report.headers["x-receipt-fingerprint"] == raw["fingerprint"]
+    assert report.headers["content-type"] == "application/pdf"
+    with pdfium.PdfDocument(report.content) as document:
+        text = " ".join(" ".join(page.get_textpage().get_text_bounded().split()) for page in document)
+    for expected in ("USD 14.69", "USD 2.35", raw["fingerprint"], "2026-12-05", detail["id"], "Frankfurter"):
+        assert expected in text
     month = raw["dashboard"]["tax"]["months"][0]
     assert month["parts"]["cgst"]["contributions"] == {detail["id"]: "1.24"}
 

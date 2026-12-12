@@ -5,6 +5,7 @@ COPY --from=uv /uv /usr/local/bin/uv
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 UV_PROJECT_ENVIRONMENT=/opt/venv UV_PYTHON_DOWNLOADS=never
 WORKDIR /app/apps/api
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    fonts-dejavu-core fonts-noto-core fonts-noto-cjk \
     tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra tesseract-ocr-jpn tesseract-ocr-hin \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --uid 10001 receiptor

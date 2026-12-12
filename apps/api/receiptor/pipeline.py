@@ -47,6 +47,7 @@ class State(TypedDict, total=False):
     provider_error: str | None
     uncertain: list[str]
     verified_call: bool
+    verification_error: str | None
     strategy: str
 
 
@@ -97,7 +98,8 @@ def build_graph(
         result = finance(fields, metadata)
         uncertain = unresolved(fields)
         if (
-            fields["tax"]["status"] in ("unsupported", "conflict", "weak")
+            result["tax_summary"]["status"] == "conflict"
+            or fields["tax"]["status"] in ("unsupported", "conflict", "weak")
             and result["tax_summary"]["effective"] is None
         ):
             uncertain.append("tax")
@@ -126,7 +128,7 @@ def build_graph(
         pages = candidates if None not in page_refs and candidates else runtime.context.pages
         sent = {page.index for page in pages}
         lines = [line for line in state["lines"] if line["page"] in sent]
-        reread, _ = providers.generate(
+        reread, error = providers.generate(
             state["workspace"],
             state["receipt"],
             Verification,
@@ -140,7 +142,7 @@ def build_graph(
             "verify",
         )
         if not reread:
-            return {"verified_call": True}
+            return {"verified_call": True, "verification_error": error}
         patch = {name: getattr(reread, name) for name in names if getattr(reread, name) is not None}
         proposal = Extraction.model_validate(state["extracted"]).model_copy(update=patch)
         evaluated = match_fields(proposal, state["lines"], "model")

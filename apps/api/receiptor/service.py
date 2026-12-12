@@ -219,6 +219,7 @@ class Service:
                     "metadata": result["metadata"],
                     "source": result["source"],
                     "extraction": result["extracted"],
+                    "verification_error": result.get("verification_error"),
                 }
                 session.execute(delete(Preview).where(Preview.document_id == document.id))
                 for page in document_runtime.pages:
@@ -237,7 +238,12 @@ class Service:
                         receipt_id=receipt.id,
                         kind="processed",
                         revision=next_revision,
-                        data={"source": result["source"], "state": state},
+                        data={
+                            "source": result["source"],
+                            "state": state,
+                            "processing_error": error,
+                            "verification_error": result.get("verification_error"),
+                        },
                     )
                 )
                 job.state = "failed" if state == "retryable" and job.attempt >= JOB_ATTEMPTS else state

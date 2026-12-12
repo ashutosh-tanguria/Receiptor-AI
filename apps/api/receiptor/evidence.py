@@ -6,9 +6,8 @@ from decimal import Decimal
 
 from .schema import CATEGORIES, CORE, FIELDS, Claim, Extraction, exponent, normalize, number
 
-AMOUNT = re.compile(
-    r"(?<![\w\d.,])(?:[-−]\s*)?(?:\d{1,3}(?:[., \u202f\xa0]\d{3})+|\d+)(?:[.,]\d{1,3})?(?![\d.,])"
-)
+MONEY_DIGITS = r"(?:\d{1,3}(?:[., \u202f\xa0]\d{3})+|\d+)(?:[.,]\d{1,3})?"
+AMOUNT = re.compile(rf"(?<![\w\d.,])(?:\(\s*{MONEY_DIGITS}\s*\)|(?:[-−]\s*)?{MONEY_DIGITS})(?![\d.,])")
 LABELS = {
     "total": r"^(?:(?:grand|invoice|refund|order|receipt|receipt\s+grand|amount)\s+total|"
     r"total(?:\s+(?:ttc|general|général))?)(?=\s|[:=₹€£$]|$)|^税込\s*合計|^合計|^कुल",
@@ -24,7 +23,7 @@ INVOICE = (
     r"^(?:invoice(?:\s+(?:number|no\.?|#))?|facture|credit note|領\s*収\s*書)\s*[:#]?\s*([\w-]*\d[\w-]*)"
 )
 MONEY_FIELDS = (*LABELS, "tax")
-RISKY_TOTAL = r"\b(?:savings|discount|paid|balance|due|cashback|vat|gst|tax|before|change|items|quantity)\b"
+RISKY_TOTAL = r"\b(?:savings|discount|paid|balance|due|cashback|vat|tva|iva|igst|cgst|sgst|utgst|cess|gst|tax|before|change|items|quantity)\b"
 SYMBOLS = {"₹": "INR", "€": "EUR", "£": "GBP"}
 CATEGORY_HINTS = {
     "food": r"cafe|café|restaurant|pizza|bakery|bistro|coffee|lunch|diner|burger|canteen|grocery",
@@ -46,6 +45,8 @@ def simplify(value: str) -> str:
 
 def parse_amount(token: str, currency: str | None = None) -> str | None:
     value = re.sub(r"\s", "", token.replace("−", "-"))
+    if value.startswith("(") and value.endswith(")"):
+        value = "-" + value[1:-1]
     if "," in value and "." in value:
         separator = "," if value.rfind(",") > value.rfind(".") else "."
         value = value.replace("." if separator == "," else ",", "").replace(separator, ".")
@@ -326,7 +327,7 @@ def source_money_currency(lines: list[dict]) -> str | None:
 
 
 def tax_entries(lines: list[dict], currency: str | None = None) -> list[dict]:
-    entries = {}
+    entries = defaultdict(list)
     for line in lines:
         text = simplify(line["text"])
         match = TAX_LABEL.match(text)
@@ -337,7 +338,17 @@ def tax_entries(lines: list[dict], currency: str | None = None) -> list[dict]:
         residual = text[match.end() :]
         rates = PERCENT.findall(residual)
         rate = rates[0].rstrip(" %").replace(",", ".") if len(rates) == 1 else None
-        tokens = AMOUNT.findall(PERCENT.sub(" ", residual))
+        amount_text = PERCENT.sub(" ", residual)
+        tokens = AMOUNT.findall(amount_text)
+        if (
+            len(tokens) == 2
+            and rate
+            and re.search(
+                r"\b(?:on|sur|base)\s*[:=]?\s*(?:[a-z]{3}\s+)?$", amount_text[: amount_text.find(tokens[0])]
+            )
+        ):
+            # An explicitly labeled base precedes the tax amount.
+            tokens = tokens[1:]
         amount = parse_amount(tokens[0], currency) if len(tokens) == 1 and len(rates) <= 1 else None
         # A statement about tax treatment, with no numeric field, is not a tax charge.
         if (
@@ -359,12 +370,8 @@ def tax_entries(lines: list[dict], currency: str | None = None) -> list[dict]:
             else "missing"
         )
         key = (label, bool(match["total"]), Decimal(rate) if rate else None, number(amount))
-        previous = entries.get(key)
-        if previous is None or (good_line(line), line["kind"] == "ocr") > (
-            good_line(previous["line"]),
-            previous["line"]["kind"] == "ocr",
-        ):
-            entries[key] = {
+        entries[key].append(
+            {
                 "label": label,
                 "rate": rate,
                 "amount": amount,
@@ -372,7 +379,30 @@ def tax_entries(lines: list[dict], currency: str | None = None) -> list[dict]:
                 "status": status,
                 "aggregate": bool(match["total"]) or label == "tax",
             }
-    result = list(entries.values())
+        )
+    result = []
+    for candidates in entries.values():
+        ranked = sorted(
+            candidates,
+            key=lambda part: (part["status"] == "supported", bool(part["line"].get("box"))),
+            reverse=True,
+        )
+        primary = ranked[0]
+        result.append(primary)
+        distinct = [primary["line"]]
+        for part in ranked[1:]:
+            line = part["line"]
+            box = line.get("box")
+            if part["aggregate"] or part["status"] != "supported" or not box or not distinct[0].get("box"):
+                continue
+            if any(
+                prev["page"] == line["page"]
+                and min(prev["box"][1] + prev["box"][3], box[1] + box[3]) > max(prev["box"][1], box[1])
+                for prev in distinct
+            ):
+                continue
+            result.append(part)
+            distinct.append(line)
     gst_parts = any(entry["label"] in {"cgst", "sgst", "igst", "utgst"} for entry in result)
     labels = {entry["label"] for entry in result if not entry["aggregate"]}
     for entry in result:

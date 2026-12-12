@@ -20,12 +20,7 @@ def reporting_tax(tax: dict, total: str, fx: dict) -> tuple[str | None, dict]:
     currency = fx["quote"]
     canonical = rounded(effective * rate, currency)
     parts = defaultdict(Decimal)
-    unique = {
-        (item["label"], number(item.get("rate")), number(item["amount"])): item
-        for item in tax.get("components", [])
-        if item["status"] in ("supported", "confirmed")
-    }
-    for part in unique.values():
+    for part in tax.get("components", []):
         amount = number(part.get("amount"))
         if amount is not None and part["status"] in ("supported", "confirmed"):
             parts[part["label"]] += -abs(amount) if direction == -1 else amount

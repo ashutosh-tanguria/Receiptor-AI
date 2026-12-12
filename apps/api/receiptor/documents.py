@@ -13,6 +13,7 @@ import pypdfium2 as pdfium
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .config import Settings
+from .evidence import simplify, source_money_currency, tax_entries
 
 PDF_LOCK = Lock()  # PDFium must never be entered from two threads.
 MAX_PIXELS = 16_000_000
@@ -93,8 +94,19 @@ def prepare(data: bytes, mime: str) -> list[Page]:
     return pages
 
 
-def ocr(settings: Settings, page: Page) -> list[dict]:
-    command = [settings.ocr_binary, "stdin", "stdout", "-l", settings.ocr_languages, "--psm", "6", "tsv"]
+def ocr(
+    settings: Settings, page: Page, *, languages: str | None = None, psm: str = "6", timeout: int = 12
+) -> list[dict]:
+    command = [
+        settings.ocr_binary,
+        "stdin",
+        "stdout",
+        "-l",
+        languages or settings.ocr_languages,
+        "--psm",
+        psm,
+        "tsv",
+    ]
     env = dict(os.environ, OMP_THREAD_LIMIT="1")
     try:
         result = subprocess.run(
@@ -102,7 +114,7 @@ def ocr(settings: Settings, page: Page) -> list[dict]:
             input=page.image,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=12,
+            timeout=timeout,
             check=True,
             env=env,
         )
@@ -134,10 +146,70 @@ def ocr(settings: Settings, page: Page) -> list[dict]:
     return lines[:300]
 
 
+def reread_french_tax(settings: Settings, page: Page, lines: list[dict], budget: int) -> int:
+    if not budget or "fra" not in settings.ocr_languages.split("+"):
+        return 0
+    currency = source_money_currency(lines)
+    candidates = [
+        line
+        for line in lines
+        if line["kind"] == "ocr"
+        and simplify(line["text"]).startswith(("tva ", "total tva "))
+        and any(char.isdecimal() for char in line["text"])
+    ][:budget]
+    if not candidates:
+        return 0
+    with Image.open(io.BytesIO(page.image)) as image:
+        for line in candidates:
+            x, y, width, height = line["box"]
+            left, top = max(0, x - 10), max(0, y - 5)
+            crop = image.crop(
+                (left, top, min(image.width, x + width + 10), min(image.height, y + height + 5))
+            )
+            gray = ImageOps.autocontrast(ImageOps.grayscale(crop))
+            enlarged = gray.resize((gray.width * 2, gray.height * 2), Image.Resampling.LANCZOS)
+            readings = []
+            for variant, scale, languages in ((gray, 1, "fra"), (enlarged, 2, "fra+eng")):
+                output = io.BytesIO()
+                variant.save(output, "PNG")
+                hits = ocr(
+                    settings,
+                    Page(page.index, output.getvalue(), variant.width, variant.height, ""),
+                    languages=languages,
+                    psm="7",
+                    timeout=4,
+                )
+                entries = tax_entries(hits, currency)
+                if len(entries) == 1 and entries[0]["status"] == "supported":
+                    readings.append((entries[0], scale))
+            if len(readings) != 2:
+                continue
+            first, second = (reading for reading, _ in readings)
+            if any(first[key] != second[key] for key in ("label", "amount", "rate")):
+                continue
+            hit, scale = second["line"], readings[1][1]
+            bx, by, bw, bh = hit["box"]
+            line.update(
+                original_ocr=line["text"],
+                text=hit["text"],
+                score=min(first["line"]["score"], hit["score"]),
+                box=[
+                    left + bx // scale,
+                    top + by // scale,
+                    (bw + scale - 1) // scale,
+                    (bh + scale - 1) // scale,
+                ],
+            )
+    return len(candidates)
+
+
 def evidence(settings: Settings, pages: list[Page]) -> list[dict]:
     lines = []
+    remaining = 2
     for page in pages:
-        lines.extend(ocr(settings, page))
+        page_lines = ocr(settings, page)
+        remaining -= reread_french_tax(settings, page, page_lines, remaining)
+        lines.extend(page_lines)
         if page.text:
             lines.extend(
                 {"page": page.index, "kind": "pdf_text", "text": line.strip(), "box": None}

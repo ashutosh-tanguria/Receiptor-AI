@@ -368,3 +368,40 @@ def test_legacy_receipt_reprojects_compound_tax_from_saved_source():
     assert resulting_fields["category"] == fields["category"]
     assert updated["tax_summary"]["derived"] == "180.00" and updated["arithmetic"] == "pass"
     assert saved["arithmetic"] == "unavailable"
+
+
+def test_distinct_physical_vat_rows_with_the_same_rate_and_amount():
+    from receiptor.analytics import reporting_tax
+    from receiptor.evidence import local_extract
+    from receiptor.fx import identity
+
+    texts = (
+        "Bistrot des Amandes",
+        "Date 2026-12-04",
+        "Sous-total HT 500,00",
+        "TVA 10% sur 100,00 : 10,00",
+        "TVA 10% sur 100,00 : 10,00",
+        "TVA 20% sur 300,00 : 60,00",
+        "Total TVA 80,00",
+        "Total TTC 580,00 EUR",
+    )
+    lines = [dict(source(text, i), box=[20, 40 * i, 400, 21]) for i, text in enumerate(texts)]
+    # A PDF text-layer copy of the same lines is one additional view of the page.
+    lines += [dict(line, id=f"pdf-{i}", kind="pdf_text", box=None) for i, line in enumerate(lines)]
+    extraction = local_extract(lines)
+    fields = match_fields(extraction, lines, "ocr")
+    result = finance(fields, supported_metadata(extraction, fields, lines))
+    tax = result["tax_summary"]
+    assert [part["amount"] for part in tax["components"]] == ["10.00", "10.00", "60.00"]
+    assert tax["effective"] == tax["derived"] == "80.00"
+    assert result["arithmetic"] == "pass"
+    assert reporting_tax(tax, "580.00", identity("EUR", "2026-12-04")) == ("80.00", {"vat": "80.00"})
+
+
+def test_foreign_accounting_style_refund():
+    fields, result = financial_fixture(
+        ["Credit note CFR-1", "Total TVA (20,00)", "Refund total EUR (1.234,56)"]
+    )
+    assert fields["total"]["value"] == "-1234.56"
+    assert result["tax_summary"]["effective"] == "-20.00"
+    assert "REFUND_NEEDS_EVIDENCE" not in result["flags"]
