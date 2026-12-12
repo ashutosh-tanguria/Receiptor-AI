@@ -4,7 +4,7 @@ Receiptor AI turns receipt images and PDFs into a source-linked expense ledger. 
 
 Edvinci AI Hackathon 2026 · AI for Work · PS-02 · Solo entry. [Authorized source repository](https://github.com/ashutosh-tanguria/edvince-hackathon), [Competition rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules).
 
-The local app processes newly uploaded files using genuine Tesseract OCR and rules. The synthetic Chaos Pack exercises the same source path. Hosted AI inference, Supabase and the public application require owner setup. [Owner setup](OWNER_SETUP.md), [Build status](BUILD_STATUS.md).
+The local app processes newly uploaded files using Tesseract OCR and rules. The synthetic Chaos Pack guides you through a crop, a French hotel invoice and an exact repeat. Hosted AI inference, Supabase and the public application await account configuration. [Owner setup](OWNER_SETUP.md), [Build status](BUILD_STATUS.md)
 
 ## Run locally
 
@@ -26,7 +26,7 @@ Open [the local UI](http://localhost:3000). To enable external providers, fill a
 ## Try the workflow
 
 1. Choose **Try the Chaos Pack** to load the supplied synthetic documents, or **Start workspace** and batch upload JPG, PNG and PDF samples from [fixtures/samples](fixtures/samples).
-2. In **Verification Studio**, use a field’s source control to jump to the OCR region or supporting PDF text. Review unresolved fields and edit or confirm values. Exact copies are preserved and counted once.
+2. In **Verification Studio**, use a field’s source control to jump to the OCR region or supporting PDF text. Download the original from the source pane, then review unresolved fields and edit or confirm values. The ledger keeps exact copies for review and counts the original once.
 3. Open the **Verified spending** proof on Overview. Follow a receipt, inspect its historical FX, and compare the fingerprint with the report.
 4. Ask **How much did I spend on food?** in Assistant and follow a citation. In Reports, download a CSV containing verified, provisional, excluded and unresolved entries.
 
@@ -48,7 +48,7 @@ flowchart LR
     I --> J[Overview, proof, assistant and CSV]
 ```
 
-The Gemini, Groq and OpenRouter adapters use validated structured responses and are selected by capability. Image-only PDFs are rendered as bounded pages for vision and OCR. The graph limits targeted rereads to one per receipt. Printed amounts require matching source context for high confidence. The assistant maps questions to validated read-only query parameters and renders amounts from the same ledger used by CSV.
+The Gemini, Groq and OpenRouter adapters check pinned model metadata, accept schema-validated responses and fall back by capability. Image-only PDFs are rendered as bounded pages for vision and OCR. The graph limits targeted rereads to one per receipt. Printed amounts require matching source context for high confidence. The assistant maps questions to validated read-only query parameters and renders amounts from the same ledger used by CSV. The CSV includes original values, separate verified and provisional contributions, reporting scope, duplicate source references and FX provenance.
 
 Frankfurter v2 supplies historical reference rates. Per-receipt conversion uses Decimal and ISO currency precision with half-up rounding. The proof drawer records requested and observed dates and the reference source. Snapshot fingerprints identify the row revisions and reporting scope used across outputs.
 
@@ -65,10 +65,15 @@ npm --prefix apps/web run test:e2e
 scripts/dev-ocr.sh apps/api/.venv/bin/python scripts/evaluate.py --synthetic-only
 ```
 
-- Eighteen backend tests and three production Chromium journeys passed. Browser views covered desktop, tablet and mobile. [Verification evidence](docs/evidence/README.md)
-- Local fresh-input smoke passed six judge-style checks across six files, including a new synthetic JPG, scanned and native PDFs, live USD/EUR reference rates, revision fencing, citation and CSV reconciliation. [Smoke results](docs/evidence/local-smoke.json)
-- Genuine OCR matched 48 labeled field checks across 11 synthetic fixtures used during development. Four documents were routed to review. This measures a regression set. Separate held-out and hosted model results remain open. [OCR results](docs/evidence/ocr-regression.json)
-- After adding a verified free provider, run `scripts/dev-ocr.sh apps/api/.venv/bin/python scripts/evaluate.py --mode paired --synthetic-only` to measure single-pass and selective extraction on shared primary responses. Account quota may limit the run.
+| Check | Scope | Result |
+| --- | --- | --- |
+| Backend regression | Real local OCR and database operations, provider and Storage test doubles | 22 passed |
+| Production browser build | Chromium desktop, tablet and mobile journeys | 3 passed |
+| Fresh judge-style workflow | Six synthetic uploads, local PostgreSQL and live historical FX | 6 passed |
+| OCR regression | 11 synthetic documents used during development | 48/48 labeled checks, 4 files routed to review, 53 source references resolved |
+| Account-backed AI evaluation | Shared primary replies for single-pass and selective verification | Pending a configured free-tier account |
+
+The OCR result describes a small development set. The reports contain per-field exact matches and abstentions. Once a provider is configured, use `--mode discover` to check its catalog and `--mode paired --limit 4 --synthetic-only` with `scripts/evaluate.py` to measure the first four cases. [Verification evidence](docs/evidence/README.md)
 
 ## Privacy and known limits
 

@@ -1,29 +1,31 @@
 # Receiptor AI build status
 
-Checkpoint 2026-12-12 02:36 IST. The Dec 13 deadline is 21:00 IST and the owner target is 19:30 IST. [Official rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules)
+Checkpoint 2026-12-12 10:40 IST. The December 13 submission cutoff is 21:00 IST with an owner target of 19:30 IST. [Official rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules)
 
-Engineering revision `fab265d5ca569337b8bb46c751fbed6cf2eb281f` was pushed to the authorized public [GitHub main branch](https://github.com/ashutosh-tanguria/edvince-hackathon).
+Engineering revision [`1374795`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/1374795). [Authorized source](https://github.com/ashutosh-tanguria/edvince-hackathon)
 
 | Gate | State | Evidence |
 | --- | --- | --- |
-| G0 feasibility | OCR, PDFium and real FX checked. Live AI open. | Tesseract 5.5.0 with eng/fra/hin/jpn. Real Frankfurter v2 accepted current fixture pairs and a Saturday request. No provider credential or quota access. |
-| G1 vertical slice | Local verified. Hosted gate open. | Fresh original uploads, persistent SQLite jobs, scoped previews, display and CSV verified. PostgreSQL and Supabase await credentials. |
-| G2 money and review | Local verified | Decimal rules, printed-claim mismatch, tax components, historical-rate constraints, exact duplicates, manually confirmed values, revisions and canonical totals exercised. FX retries persist and stop after three automatic attempts per key. |
-| G3 agent and assistant | Local and test-double checks passed. Live provider gate open. | Conditional LangGraph with JSON-serializable state, real OCR sourcing, one targeted call, bounded fallback, typed query scopes and cited totals. Test-double records are confined to tests. |
-| G4 UI and public P0 | Local production UI verified. Public gate blocked. | Desktop 1440×900, mobile 390×844 and tablet 820×1180 Chromium journeys and screenshot inspection. Owner hosting access is required. |
-| G5 evaluation and Chaos Pack | Local regression complete. Live benchmark open. | 11 synthetic development fixtures, 48/48 labeled field checks, four reviews. Paired single/selective runner requires confirmed free provider access. |
-| G6 payments | Deferred by live gate | Identified payment and refund-direction exceptions are held outside spending. Reconciliation and imports are outside this local release. |
-| G7 release | Source and handoff ready. Public smoke and submission pending. | Locked dependencies, migration and hosting configuration, local setup, smoke, documentation and storyboard. |
+| G0 feasibility | Local OCR, PDF and FX verified. Account-backed AI pending. | OpenRouter catalog confirmed image and JSON metadata for `google/gemma-4-26b-a4b-it:free` without inference. Configured model discovery returned zero routes. |
+| G1 vertical slice | Local SQLite and PostgreSQL verified. | Fresh mixed uploads, original and preview access, durable jobs, and scoped CSV. PostgreSQL 18.7 and the API restarted with the synthetic receipt and its exact snapshot intact. |
+| G2 money and review | Local verified. | Decimal validation, real historical FX, duplicate exclusions, and amount correction and recalculation tested. CSV includes reporting scope, validation, FX provenance and related duplicate IDs. |
+| G3 agent and assistant | Local and provider test-double paths verified. | Gemini, Groq and OpenRouter catalog checks, bounded fallback, 429 cooldown, usage records, one targeted reread, typed queries and cited ledger answers. |
+| G4 public P0 | Local production frontend verified. Hosted gate pending. | Desktop, tablet and mobile Chromium passed. Supabase HTTP contract tested with a double. No account-backed storage or public URLs were available. |
+| G5 evaluation and Chaos Pack | Local regression and guided rehearsal verified. | 11 synthetic fixtures, 48/48 labeled field checks, 53 resolved source references, four files routed to review. The paired live evaluation requires an eligible project key. |
+| G6 payment extensions | Deferred until public P0 passes. | Payment and history records identified by the receipt pipeline are held outside spending. Multi-transaction imports and reconciliation remain open. |
+| G7 release | Source updated. Public verification and owner submission pending. | Deployment commands, smoke script, demo storyboard and required owner actions are in the handoff. |
 
-## Recorded checks
+## Checks recorded at this checkpoint
 
-- `scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q` — exit 0, 18 passed. Uses genuine Tesseract/PDFium, SQLite transactions and explicitly mocked provider replies and failures.
-- Backend Ruff check and format check — exit 0. Next.js ESLint, type check and production build — exit 0. npm production dependency audit — zero reported vulnerabilities at execution.
-- `npm --prefix apps/web run test:e2e` with available Chromium headless shell 1255 — three local browser flows. Walkthrough includes partial batch acceptance, preview evidence, manual correction, proof, assistant citation, export, refresh, mobile keyboard interaction and dark appearance.
-- `scripts/smoke.py --synthetic-only --cleanup` — six local checks passed on six uploads, including a freshly generated JPG and live Frankfurter USD/EUR rates. A transient FX timeout on an earlier run was addressed by persisted retries and waiting for pending rates during smoke.
-- `scripts/evaluate.py --mode ocr --synthetic-only` — exit 0. Synthetic development regression, no hosted inference. Exact case-level output and viewport screenshots are under [docs/evidence](docs/evidence/README.md).
-- Fixture hashes match the supplied package. Staged files were scanned for key-like patterns before pushes. No test key or private receipt is committed.
+- `scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q` exited 0 with 22 passed. Ruff format and lint, Next.js lint and typecheck, and production build exited 0. The production npm audit reported zero vulnerabilities.
+- `npm --prefix apps/web run test:e2e` exited 0 with three passed using local Chromium headless shell 1255 via `RECEIPTOR_CHROMIUM_EXECUTABLE`. The first default launch returned exit 1 because this Playwright install expected Chromium 1259. The successful run covered 1440×900, 820×1180 and 390×844 and includes original download, evidence review, the Chaos Pack guide, citations, export and refresh.
+- `scripts/smoke.py --synthetic-only --cleanup` exited 0 on PostgreSQL with six judge-style checks, six files, real USD and EUR historical FX, another-workspace access rejection, exact original bytes, corrected totals and CSV reconciliation. A separate stop/start check verified the original, preview, guest token, total and fingerprint after restarting PostgreSQL and the API.
+- The smoke also exited 0 against the running local SQLite preview with `--web http://localhost:3000`, including frontend access and CORS.
+- PostgreSQL applied schema migrations 1–3. Twelve app tables had row-level security and none gave `SELECT` to the three test Data API roles. Backend tests exercised upload, fetch and deletion using a Supabase HTTP double and tested rejection of a public bucket.
+- `scripts/evaluate.py --mode ocr --synthetic-only` exited 0. `scripts/evaluate.py --mode discover` returned exit 1 with zero configured routes and zero inference calls. The source fixture hashes passed. [Evidence](docs/evidence/README.md)
 
-## Remaining owner actions
+## Local rehearsal and remaining release gate
 
-Provision one free-eligible provider, private Supabase storage and the Render/Vercel services. Run the [hosted verification](docs/DEPLOYMENT.md), then fill the public links, record the demo and submit through the registered owner account. Docker and hosted persistence remain unverified in the workspace. [Owner setup](OWNER_SETUP.md), [Submission handoff](SUBMISSION_HANDOFF.md).
+The production build serves a loopback [local demo](http://localhost:3000). Open **Try the Chaos Pack** and follow the source review cards. The API runs in local OCR mode with a separate SQLite preview database. Commands to reproduce the app are in the README.
+
+The owner is provisioning one eligible free provider, private Supabase storage and Render/Vercel access. Once configured, run the four-sample live feasibility test, then the hosted smoke with `--require-hosted`, verify the actual deployment URLs, and record the deployed revision. Docker build/run, account-backed AI, actual Supabase Storage, public cold start and final submission remain open. [Owner setup](OWNER_SETUP.md), [Deployment guide](docs/DEPLOYMENT.md), [Submission handoff](SUBMISSION_HANDOFF.md)

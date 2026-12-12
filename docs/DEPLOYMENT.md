@@ -17,8 +17,8 @@ Originals transfer from a transactionally staged database blob to the private bu
 ## Render Docker API
 
 1. Connect the [authorized GitHub repository](https://github.com/ashutosh-tanguria/edvince-hackathon) to Render as a Blueprint and select the free plan. Review the repo-root `render.yaml`. A manual service can use repo root as Docker context and `apps/api/Dockerfile` as Dockerfile.
-2. Set `PUBLIC_MODE=true`, an exact HTTPS `FRONTEND_ORIGIN` with no trailing slash, the three Supabase settings, and one tested free AI route. Set `AI_FREE_TIER_CONFIRMED=true` only after checking eligibility in the owner account. Adjust the two app-side budgets to fit that account’s actual quota.
-3. Deploy one API process. Its DB-backed job lease survives process/host restarts and does not depend on the Render filesystem. Free hosting may sleep. Check `/health` for liveness and `/ready` for database/OCR readiness. `ai_configured` means configuration is present. A live sample shows whether inference actually works.
+2. Set `PUBLIC_MODE=true`, an exact HTTPS `FRONTEND_ORIGIN` with no trailing slash, and the three Supabase settings. Add the selected free provider's model and key to the server settings. The Blueprint accepts whichever of the three adapters you configure. Set `AI_FREE_TIER_CONFIRMED=true` after checking eligibility and adjust the two app-side budgets to fit the account’s quota. [Provider setup](../OWNER_SETUP.md)
+3. Deploy one API process. Its DB-backed job lease survives process and host restarts. Check `/health` for liveness and `/ready` for database and OCR readiness. For public checks, `/ready` must report `storage: private_bucket`. It verifies the bucket metadata and rejects public buckets. `ai_configured` confirms configuration is present. Hosted smoke verifies actual inference and download of the private original.
 
    ```sh
    docker build -f apps/api/Dockerfile -t receiptor-api:local .
@@ -37,7 +37,7 @@ Sources for host constraints and configuration. [Render Free](https://render.com
    ```sh
    scripts/dev-ocr.sh apps/api/.venv/bin/python scripts/smoke.py \
      --api https://YOUR-API-ORIGIN --web https://YOUR-WEB-ORIGIN \
-     --synthetic-only --require-live --cleanup
+     --synthetic-only --require-hosted --cleanup
    ```
 
-The smoke uploads a newly generated synthetic JPG, a scanned PDF, a native French PDF, a receipt image, a crop and an exact repeat. It checks the original values, actual conversion, source ownership, edit revisions, citations and CSV reconciliation. Review desktop and mobile browser flows separately. [Vercel Hobby](https://vercel.com/docs/plans/hobby), [Vercel monorepos](https://vercel.com/docs/monorepos).
+The smoke uploads a newly generated synthetic JPG, a scanned PDF, a native French PDF, a receipt image, a crop and an exact repeat. It checks live extraction, real historical conversion, access from a second workspace, original download, edit revisions, citations and CSV reconciliation. Run it after cold start and after redeploying. Review desktop and mobile browser flows separately. [Vercel Hobby](https://vercel.com/docs/plans/hobby), [Vercel monorepos](https://vercel.com/docs/monorepos).

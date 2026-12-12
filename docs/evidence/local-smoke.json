@@ -10,8 +10,11 @@
   "require_live": false,
   "api": "http://localhost:8000",
   "workspace_mode": "local",
+  "storage": "local_database",
+  "workspace_isolation": "pass",
+  "question_interpretation": "local",
   "file_count": 6,
-  "processing_and_checks_seconds": 5.38,
+  "processing_and_checks_seconds": 4.14,
   "providers": [],
   "successful_extractions": 0,
   "historical_fx": [

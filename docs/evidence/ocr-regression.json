@@ -30,7 +30,12 @@
           "exact": 5
         }
       },
-      "review": 4
+      "review": 4,
+      "extraction_sources": {
+        "ocr": 11
+      },
+      "source_references": 53,
+      "unresolved_references": 0
     }
   },
   "samples": [
@@ -59,11 +64,14 @@
           "provider_error": null,
           "review": false,
           "flags": [],
-          "elapsed_ms": 379,
-          "total_evidence": true
+          "elapsed_ms": 451,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "dev"
     },
     {
       "file": "hotel_fr.pdf",
@@ -90,11 +98,14 @@
           "provider_error": null,
           "review": false,
           "flags": [],
-          "elapsed_ms": 868,
-          "total_evidence": true
+          "elapsed_ms": 876,
+          "total_evidence": true,
+          "source_references": 7,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "dev"
     },
     {
       "file": "receipt_jp.png",
@@ -121,11 +132,14 @@
           "provider_error": null,
           "review": false,
           "flags": [],
-          "elapsed_ms": 359,
-          "total_evidence": true
+          "elapsed_ms": 388,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "heldout"
     },
     {
       "file": "scan_pdf.pdf",
@@ -151,11 +165,14 @@
           "provider_error": null,
           "review": false,
           "flags": [],
-          "elapsed_ms": 326,
-          "total_evidence": true
+          "elapsed_ms": 447,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "heldout"
     },
     {
       "file": "usd_subscription.png",
@@ -182,11 +199,14 @@
           "provider_error": null,
           "review": false,
           "flags": [],
-          "elapsed_ms": 346,
-          "total_evidence": true
+          "elapsed_ms": 445,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "dev"
     },
     {
       "file": "cropped_total.png",
@@ -211,11 +231,14 @@
           "flags": [
             "MISSING_TOTAL"
           ],
-          "elapsed_ms": 364,
-          "total_evidence": false
+          "elapsed_ms": 595,
+          "total_evidence": false,
+          "source_references": 6,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "dev"
     },
     {
       "file": "ambiguous.png",
@@ -243,11 +266,14 @@
             "MISSING_DATE",
             "MISSING_CURRENCY"
           ],
-          "elapsed_ms": 378,
-          "total_evidence": true
+          "elapsed_ms": 445,
+          "total_evidence": true,
+          "source_references": 2,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "heldout"
     },
     {
       "file": "mismatch.png",
@@ -275,11 +301,14 @@
           "flags": [
             "TOTAL_MISMATCH"
           ],
-          "elapsed_ms": 392,
-          "total_evidence": true
+          "elapsed_ms": 464,
+          "total_evidence": true,
+          "source_references": 6,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "heldout"
     },
     {
       "file": "refund.png",
@@ -304,11 +333,14 @@
           "provider_error": null,
           "review": false,
           "flags": [],
-          "elapsed_ms": 344,
-          "total_evidence": true
+          "elapsed_ms": 455,
+          "total_evidence": true,
+          "source_references": 5,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "heldout"
     },
     {
       "file": "blurry.png",
@@ -334,11 +366,14 @@
             "MISSING_CURRENCY",
             "MISSING_CATEGORY"
           ],
-          "elapsed_ms": 1098,
-          "total_evidence": false
+          "elapsed_ms": 1019,
+          "total_evidence": false,
+          "source_references": 1,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "dev"
     },
     {
       "file": "untrusted_text.png",
@@ -363,11 +398,14 @@
           "provider_error": null,
           "review": false,
           "flags": [],
-          "elapsed_ms": 518,
-          "total_evidence": true
+          "elapsed_ms": 417,
+          "total_evidence": true,
+          "source_references": 4,
+          "unresolved_references": 0
         }
       },
-      "calls": []
+      "calls": [],
+      "split": "heldout"
     }
   ],
   "notes": [

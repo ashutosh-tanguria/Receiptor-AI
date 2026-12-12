@@ -4,7 +4,7 @@
 
 **Public app** Awaiting owner deployment and live smoke. Use [the deployment guide](docs/DEPLOYMENT.md) when the service accounts are ready.
 
-**Engineering revision** [fab265d](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/fab265d5ca569337b8bb46c751fbed6cf2eb281f). After deploying, record the exact service revisions and verified public URLs in the owner’s submission.
+**Engineering revision** See the [current checkpoint](BUILD_STATUS.md). After deploying, record the exact service revisions and verified public URLs in the owner’s submission.
 
 **Deadline** Sunday, December 13, 2026 at 21:00 IST. Target 19:30 IST. Verify registration and keep links accessible through results. [Official event](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026), [Official PS-02](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2), [Official rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules).
 
@@ -16,11 +16,11 @@
 | Merchant, date, amount, currency, visible tax and category | Genuine OCR and structured rules tested. Gemini, Groq and OpenRouter adapters are implemented | Free-tier account eligibility and live model image/PDF calls pending |
 | Historical conversion into reporting currency | Real Frankfurter v2 USD, EUR and JPY to INR. Decimal and stale-date checks passed | Pending |
 | Duplicate, unreadable and inconsistency detection | Exact repeat held out, cropped total stays unknown, mismatch flagged | Pending |
-| Confidence and field corrections | Genuine preview highlighting and edit revision passed | Pending |
+| Confidence and field corrections | Genuine preview highlighting, original download, edit revision and recalculation passed | Pending |
 | Spending questions and receipt citations | Typed local interpretation, deterministic totals and clickable citations passed | AI planner and public browser pending |
 | CSV report | Shared snapshot fingerprint and subtotal reconciliation passed | Pending |
 
-Implemented extras include the conditional LangGraph verification path, source evidence review, Proof Chips, Trust Meter, receipt history, the synthetic Chaos Pack, interactive spending breakdowns, and light/dark appearance. Provider retries and the one-reread path passed controlled tests. OCR regression has 48/48 labeled checks across 11 synthetic development documents, with four routed to review. See the [recorded evidence](docs/evidence/README.md). The live A/C evaluation, production persistence and public cold-start checks need owner provisioning. Payment reconciliation is deferred.
+Implemented extras include conditional LangGraph verification, source evidence review, Proof Chips, a Trust Meter, receipt history, the guided synthetic Chaos Pack, interactive spending breakdowns, and light/dark appearance. The latest local checks include 22 backend tests, three Chromium journeys and all six judge-style workflow checks. PostgreSQL restart recovery passed locally. OCR regression matched 48/48 labeled checks across 11 synthetic development documents, with four routed to review. The live single-pass versus selective benchmark awaits an eligible provider. Hosted persistence, cold start and all public requirements await deployment. Payment reconciliation follows the live core gate. [Recorded evidence](docs/evidence/README.md)
 
 ## Short description
 
@@ -40,11 +40,13 @@ Receiptor AI helps freelancers and treasurers convert receipt batches into an ex
 
 Use the synthetic originals, hide account/credential screens and show only live checks actually run.
 
+For a local rehearsal, open [the local app](http://localhost:3000), choose **Try the Chaos Pack**, and use the three examples on Overview. Open the missing total, inspect FX on the hotel invoice, then follow the exact-repeat exclusion to the original. The rehearsal uses OCR and rules. Use a fresh standard workspace and the live provider route for the final recording after the hosted smoke passes.
+
 ## Owner checklist
 
 - [ ] Confirm registration, enable one verified free provider and record the configured model.
 - [ ] Provision private Supabase storage and deploy the API and frontend using the free-eligible accounts.
-- [ ] Run the hosted smoke with `--require-live`; verify the deployed URLs, free-host cold start and source access in incognito.
+- [ ] Run the hosted smoke with `--require-hosted`; verify the deployed URLs, free-host cold start and source access in incognito.
 - [ ] Run the paired model evaluation while quota permits and save the measured output. Update the final gate status and link the deployed revision.
 - [ ] Record and publish the demo video within three minutes.
 - [ ] Submit once through the registered owner account and verify confirmation before the deadline.
