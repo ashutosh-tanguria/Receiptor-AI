@@ -26,11 +26,11 @@ Open [the local UI](http://localhost:3000). To enable external providers, fill a
 ## Try the workflow
 
 1. Choose **Try the Chaos Pack** to load the supplied synthetic documents, or **Start workspace** and batch upload JPG, PNG and PDF samples from [fixtures/samples](fixtures/samples).
-2. In **Verification Studio**, use a field’s source control to jump to the OCR region or supporting PDF text. Download the original from the source pane, then review unresolved fields and edit or confirm values. The ledger keeps exact copies for review and counts the original once.
-3. Open the **Verified spending** proof on Overview. Follow a receipt, inspect its historical FX, and compare the fingerprint with the report.
+2. In **Verification Studio**, open **Tax components** to inspect GST, VAT or sales tax amounts and rates. Select a component to highlight its source. Review the printed amount, derived amount and reconciliation independently. Saved corrections recalculate the breakdown and appear in receipt history.
+3. Set a reporting period and currency. Overview shows verified net spending, known tax and coverage, daily trends and purchase categories. **Insights** includes merchant rankings, tax by component, monthly comparison, currency distribution and a daily heatmap. Select a chart group to see its receipts.
 4. Ask **How much did I spend on food?** in Assistant and follow a citation. In Reports, download a CSV containing verified, provisional, excluded and unresolved entries.
 
-Screenshots from the local production build. [Overview](docs/evidence/desktop-overview.png), [Verification Studio](docs/evidence/desktop-studio.png), [Proof drawer](docs/evidence/desktop-proof.png), [Mobile review](docs/evidence/mobile-studio.png).
+Screenshots from the local production build. [Overview](docs/evidence/tax-analytics/dashboard-desktop.png), [Verification Studio](docs/evidence/tax-analytics/tax-studio-desktop.png), [Insights](docs/evidence/tax-analytics/insights-desktop.png), [Mobile overview](docs/evidence/tax-analytics/dashboard-mobile.png).
 
 ## How it works
 
@@ -48,7 +48,7 @@ flowchart LR
     I --> J[Overview, proof, assistant and CSV]
 ```
 
-The Gemini, Groq and OpenRouter adapters check pinned model metadata, accept schema-validated responses and fall back by capability. Image-only PDFs are rendered as bounded pages for vision and OCR. The graph limits targeted rereads to one per receipt. Printed amounts require matching source context for high confidence. The assistant maps questions to validated read-only query parameters and renders amounts from the same ledger used by CSV. The CSV includes original values, separate verified and provisional contributions, reporting scope, duplicate source references and FX provenance.
+The Gemini, Groq and OpenRouter adapters check pinned model metadata, accept schema-validated responses and fall back by capability. Image-only PDFs are rendered as bounded pages for vision and OCR. The graph limits targeted rereads to one per receipt. Printed amounts require matching source context for high confidence. The assistant maps questions to validated read-only query parameters and renders amounts from the same ledger used by CSV. The CSV includes original values, separate verified and provisional contributions, reporting scope, duplicate source references and FX provenance. Tax columns preserve printed, derived and reviewed amounts. Verified tax and its component breakdown use the same historical FX snapshot as spending.
 
 Frankfurter v2 supplies historical reference rates. Per-receipt conversion uses Decimal and ISO currency precision with half-up rounding. The proof drawer records requested and observed dates and the reference source. Snapshot fingerprints identify the row revisions and reporting scope used across outputs.
 
@@ -67,12 +67,13 @@ scripts/dev-ocr.sh apps/api/.venv/bin/python scripts/evaluate.py --synthetic-onl
 
 | Check | Scope | Result |
 | --- | --- | --- |
-| Backend regression | Real local OCR and database operations, provider and Storage test doubles | 27 passed |
-| Production browser build | Chromium desktop, tablet and mobile journeys | 3 passed |
+| Backend regression | Real local OCR and database operations, provider and Storage test doubles | 45 passed |
+| Production browser build | Chromium desktop, tablet and mobile journeys | 4 passed |
 | Fresh judge-style workflow | Six synthetic uploads, local PostgreSQL and live historical FX | 6 passed |
 | OCR regression | 11 synthetic documents used during development | 48/48 labeled checks, 4 files routed to review, 53 source references resolved |
 | Live Gemini, single pass | 11 synthetic development fixtures | 46/48 exact labeled fields, 11 calls |
 | Live Gemini, selective reread | Same 11 primary replies with five targeted rereads | 46/48 exact labeled fields, 16 calls |
+| Live Gemini tax follow-up | Five independent synthetic receipts plus two targeted reruns | Exclusive and inclusive GST reconciled. One unresolved VAT amount. |
 | Groq live fallback | Unavailable primary model followed by one Groq vision call | 6/6 labeled fields on one fixture |
 
 The Gemini run matched all 43 labeled merchant, date, currency, total and tax values and 3 of 5 category labels. The main run also exposed a missed mismatch warning, corrected and confirmed in a targeted live rerun. OpenRouter discovery passed and its generation probe returned HTTP 429. These are controlled synthetic checks. Use `--mode discover` to check configured routes and `--mode paired --limit 4 --synthetic-only` with `scripts/evaluate.py` to measure the first four cases. [Verification evidence](docs/evidence/README.md)
@@ -85,4 +86,4 @@ Use synthetic or explicitly permitted samples. Configured providers can receive 
 
 The owner supplied the original product direction, development pack and synthetic fixtures. The pack includes a Claude-generated planning blueprint. OpenAI Codex implemented the application during the competition window, including frontend, backend, tests, design and deployment preparation. [Supplied technical references](reference/SOURCES.md)
 
-Main dependencies include Next.js and React (MIT), Tailwind CSS (MIT), Lucide (ISC), FastAPI (MIT), Pydantic (MIT), SQLAlchemy (MIT), LangGraph (MIT), Google Gen AI SDK (Apache-2.0), Tesseract (Apache-2.0), Pillow (HPND), and PDFium/pypdfium2 (BSD/Apache-2.0 licensing and bundled notices). The Inter and Instrument Serif typefaces use SIL OFL 1.1. Synthetic receipt data came from this pack. No external receipt corpus is bundled. [PDFium licensing](https://github.com/pypdfium2-team/pypdfium2), [Frankfurter data and methodology](https://frankfurter.dev/methodology/).
+Main dependencies include Next.js and React (MIT), Tailwind CSS (MIT), Recharts (MIT), Lucide (ISC), FastAPI (MIT), Pydantic (MIT), SQLAlchemy (MIT), LangGraph (MIT), Google Gen AI SDK (Apache-2.0), Tesseract (Apache-2.0), Pillow (HPND), and PDFium/pypdfium2 (BSD/Apache-2.0 licensing and bundled notices). The Inter and Instrument Serif typefaces use SIL OFL 1.1. Synthetic receipt data came from this pack. No external receipt corpus is bundled. [PDFium licensing](https://github.com/pypdfium2-team/pypdfium2), [Frankfurter data and methodology](https://frankfurter.dev/methodology/).

@@ -1,5 +1,19 @@
 # Receiptor AI build status
 
+## Tax verification and analytics checkpoint
+
+December 12, 2026, 12:06 IST. Implementation revisions [`def4b18`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/def4b18) and [`77ee0d0`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/77ee0d0).
+
+- The extractor now preserves printed aggregates, individually supported tax amounts and rates, and Decimal-derived tax. The independent exclusive GST receipt reconciled INR 1,000.00 + INR 90.00 + INR 90.00 to INR 1,180.00. The inclusive receipt reconciled INR 809.52 of net taxable value and INR 40.48 of included tax to INR 850.00. Persisted receipts can be reevaluated from their saved source lines. Corrections retain evidence provenance and before/after values in the audit history.
+- Overview and Insights share a reporting scope and canonical Decimal snapshot with the expense ledger, proofs, assistant and CSV. Verified refunds reduce net spending, and the category donut uses verified purchases. A verified tax contribution requires a supported or user-confirmed amount and valid historical FX. The CSV reconciles both spending and known tax, including per-type FX rounding.
+- `scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q` exited 0 with 45 passed. Tests cover partial and conflicting taxes, aggregate duplication, inclusive treatment, discount and rounding, legacy receipts, review corrections, date filtering, duplicate decisions, refunds, FX-pending exclusions and report parity. The cross-currency rounding regression used a controlled FX response. Ruff lint and formatting checks exited 0.
+- Frontend lint, typecheck, production build and production dependency audit exited 0. Playwright exited 0 with four Chromium journeys against the loopback production build using the local OCR database. Screenshots at 1440×900, 820×1180 and 390×844 were inspected. [Browser evidence](docs/evidence/tax-analytics/README.md)
+- The local synthetic smoke exited 0 with all six judge-style actions, workspace isolation and real Frankfurter USD/INR and EUR/INR responses. Five independent synthetic samples and two follow-up uploads used seven live Gemini `gemini-3.1-flash-lite` extractions and two targeted rereads. The French VAT reading stayed unresolved after OCR misread the printed amount. Both live runs matched the verified spending, known tax and CSV fingerprint. [Redacted results](docs/evidence/tax-analytics/README.md)
+- An initial browser run inherited the configured live provider and private Storage on restart. Four synthetic documents reached the private bucket, and the usage log recorded three successful extracts and one reservation. The local OCR service was restored and browser tests now check the mode before submitting fixtures. The successful browser run used local storage.
+- Review the production build at [localhost](http://localhost:3000). The public release gate and hosted cold-start checks remain pending owner authorization. [Local run commands](README.md#run-locally) · [Deployment guide](docs/DEPLOYMENT.md)
+
+## Previous checkpoint
+
 Checkpoint 2026-12-12 11:16 IST. The December 13 submission cutoff is 21:00 IST with an owner target of 19:30 IST. [Official rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules)
 
 Engineering revision [`df2c500`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/df2c500). [Authorized source](https://github.com/ashutosh-tanguria/edvince-hackathon)

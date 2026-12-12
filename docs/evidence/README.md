@@ -1,5 +1,7 @@
 # Local verification evidence
 
+[GST, Verification Studio and financial analytics update](tax-analytics/README.md) includes the independent QA samples, fresh local smoke and current screenshots.
+
 Screenshots are from a local Next.js production build with synthetic documents, Tesseract and the Frankfurter v2 historical FX endpoint. The updated browser run used local PostgreSQL 18.7. The fixture files match the supplied hashes.
 
 | View | Desktop | Mobile or tablet |

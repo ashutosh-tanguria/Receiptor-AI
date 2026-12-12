@@ -1,0 +1,217 @@
+{
+  "note": "Five independent synthetic receipt cases. The discount reconciliation and the French receipt are superseded by the follow-up.",
+  "exit_code": 0,
+  "cases": [
+    {
+      "sample": "06_tax_exclusive.png",
+      "source": "model",
+      "status": "verified",
+      "original_total": "1180.00",
+      "source_currency": "INR",
+      "printed_tax": null,
+      "derived_tax": "180.00",
+      "tax_evidence": "supported",
+      "components": [
+        {
+          "label": "cgst",
+          "rate": "9",
+          "amount": "90.00",
+          "status": "supported",
+          "page": 1
+        },
+        {
+          "label": "sgst",
+          "rate": "9",
+          "amount": "90.00",
+          "status": "supported",
+          "page": 1
+        }
+      ],
+      "all_components_have_source": true,
+      "arithmetic": "pass",
+      "tax_treatment": "exclusive",
+      "subtotal": "1000.00",
+      "flags": [],
+      "fx": {
+        "source": "identity",
+        "requested_date": "2026-12-05",
+        "observed_date": "2026-12-05",
+        "rate": "1"
+      }
+    },
+    {
+      "sample": "01_cafe_gst.png",
+      "source": "model",
+      "status": "verified",
+      "original_total": "850.00",
+      "source_currency": "INR",
+      "printed_tax": null,
+      "derived_tax": "40.48",
+      "tax_evidence": "supported",
+      "components": [
+        {
+          "label": "cgst",
+          "rate": null,
+          "amount": "20.24",
+          "status": "supported",
+          "page": 1
+        },
+        {
+          "label": "sgst",
+          "rate": null,
+          "amount": "20.24",
+          "status": "supported",
+          "page": 1
+        }
+      ],
+      "all_components_have_source": true,
+      "arithmetic": "pass",
+      "tax_treatment": "inclusive",
+      "subtotal": "809.52",
+      "flags": [],
+      "fx": {
+        "source": "identity",
+        "requested_date": "2026-12-02",
+        "observed_date": "2026-12-02",
+        "rate": "1"
+      }
+    },
+    {
+      "sample": "04_meal_discount.png",
+      "source": "model",
+      "status": "verified",
+      "original_total": "300.00",
+      "source_currency": "INR",
+      "printed_tax": null,
+      "derived_tax": null,
+      "tax_evidence": "unknown",
+      "components": [],
+      "all_components_have_source": true,
+      "arithmetic": "unavailable",
+      "tax_treatment": "unknown",
+      "subtotal": "350.00",
+      "flags": [],
+      "fx": {
+        "source": "identity",
+        "requested_date": "2026-12-04",
+        "observed_date": "2026-12-04",
+        "rate": "1"
+      }
+    },
+    {
+      "sample": "05_refund.png",
+      "source": "model",
+      "status": "verified",
+      "original_total": "-150.00",
+      "source_currency": "INR",
+      "printed_tax": null,
+      "derived_tax": null,
+      "tax_evidence": "unknown",
+      "components": [],
+      "all_components_have_source": true,
+      "arithmetic": "unavailable",
+      "tax_treatment": "unknown",
+      "subtotal": null,
+      "flags": [],
+      "fx": {
+        "source": "identity",
+        "requested_date": "2026-12-04",
+        "observed_date": "2026-12-04",
+        "rate": "1"
+      }
+    },
+    {
+      "sample": "03_french_bistro.png",
+      "source": "model",
+      "status": "fx_pending",
+      "original_total": "21.50",
+      "source_currency": "EUR",
+      "printed_tax": null,
+      "derived_tax": null,
+      "tax_evidence": "partial",
+      "components": [
+        {
+          "label": "vat",
+          "rate": null,
+          "amount": "1995",
+          "status": "supported",
+          "page": 1
+        },
+        {
+          "label": "vat",
+          "rate": null,
+          "amount": null,
+          "status": "missing",
+          "page": 1
+        }
+      ],
+      "all_components_have_source": true,
+      "arithmetic": "unavailable",
+      "tax_treatment": "unknown",
+      "subtotal": null,
+      "flags": [],
+      "fx": null
+    }
+  ],
+  "csv_parity": {
+    "net_spending": true,
+    "tax": true,
+    "fingerprint": true
+  },
+  "usage": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "extract",
+      "status": "ok",
+      "ms": 2530,
+      "fallback_reason": null
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "extract",
+      "status": "ok",
+      "ms": 3346,
+      "fallback_reason": null
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "extract",
+      "status": "ok",
+      "ms": 4583,
+      "fallback_reason": null
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "extract",
+      "status": "ok",
+      "ms": 4071,
+      "fallback_reason": null
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "extract",
+      "status": "ok",
+      "ms": 3599,
+      "fallback_reason": null
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "verify",
+      "status": "ok",
+      "ms": 2272,
+      "fallback_reason": null
+    }
+  ]
+}

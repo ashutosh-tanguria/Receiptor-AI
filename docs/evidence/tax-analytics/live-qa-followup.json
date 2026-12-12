@@ -1,0 +1,92 @@
+{
+  "note": "Targeted follow-up for the discount and French receipts after deterministic fixes.",
+  "exit_code": 0,
+  "cases": [
+    {
+      "sample": "04_meal_discount.png",
+      "source": "model",
+      "status": "verified",
+      "original_total": "300.00",
+      "source_currency": "INR",
+      "printed_tax": null,
+      "derived_tax": null,
+      "tax_evidence": "unknown",
+      "components": [],
+      "all_components_have_source": true,
+      "arithmetic": "pass",
+      "tax_treatment": "unknown",
+      "subtotal": "350.00",
+      "flags": [],
+      "fx": {
+        "source": "identity",
+        "requested_date": "2026-12-04",
+        "observed_date": "2026-12-04",
+        "rate": "1"
+      }
+    },
+    {
+      "sample": "03_french_bistro.png",
+      "source": "model",
+      "status": "verified",
+      "original_total": "21.50",
+      "source_currency": "EUR",
+      "printed_tax": "1995",
+      "derived_tax": null,
+      "tax_evidence": "conflict",
+      "components": [
+        {
+          "label": "vat",
+          "rate": null,
+          "amount": "1995",
+          "status": "conflict",
+          "page": 1
+        }
+      ],
+      "all_components_have_source": true,
+      "arithmetic": "unavailable",
+      "tax_treatment": "inclusive",
+      "subtotal": null,
+      "flags": [],
+      "fx": {
+        "source": "Frankfurter v2",
+        "requested_date": "2026-12-04",
+        "observed_date": "2026-12-04",
+        "rate": "100.5"
+      }
+    }
+  ],
+  "csv_parity": {
+    "net_spending": true,
+    "tax": true,
+    "fingerprint": true
+  },
+  "usage": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "extract",
+      "status": "ok",
+      "ms": 2352,
+      "fallback_reason": null
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "extract",
+      "status": "ok",
+      "ms": 5571,
+      "fallback_reason": null
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "actual_model": "gemini-3.1-flash-lite",
+      "purpose": "verify",
+      "status": "ok",
+      "ms": 1586,
+      "fallback_reason": null
+    }
+  ]
+}

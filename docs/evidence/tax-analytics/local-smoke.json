@@ -1,0 +1,36 @@
+{
+  "note": "Local OCR smoke with live historical FX and synthetic files.",
+  "exit_code": 0,
+  "checks": {
+    "J1_fresh_files": "pass",
+    "J2_crop": "pass",
+    "J3_duplicate": "pass",
+    "J4_correction": "pass",
+    "J5_assistant": "pass",
+    "J6_csv": "pass"
+  },
+  "require_live": false,
+  "api": "http://localhost:8000",
+  "workspace_mode": "local",
+  "storage": "local_database",
+  "workspace_isolation": "pass",
+  "question_interpretation": "local",
+  "file_count": 6,
+  "processing_and_checks_seconds": 6.87,
+  "providers": [],
+  "successful_extractions": 0,
+  "historical_fx": [
+    {
+      "pair": "USD/INR",
+      "requested": "2025-06-13",
+      "observed": "2025-06-13",
+      "rate": "85.92"
+    },
+    {
+      "pair": "EUR/INR",
+      "requested": "2026-11-30",
+      "observed": "2026-11-30",
+      "rate": "101.18"
+    }
+  ]
+}
