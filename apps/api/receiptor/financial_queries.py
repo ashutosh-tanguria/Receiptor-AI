@@ -3,8 +3,12 @@
 import re
 from decimal import Decimal
 
+from sqlalchemy import select
+
+from .business import claim_answer
+from .db import ExpenseGroup, GroupMember, Workspace
 from .evidence import simplify
-from .groups import group_view, groups_overview
+from .groups import group_receipt_rows, group_view, groups_overview
 from .ledger import make_snapshot
 
 
@@ -12,7 +16,7 @@ def matches_name(text, name):
     return bool(re.search(rf"(?<!\w){re.escape(simplify(name))}(?!\w)", text))
 
 
-def extended_answer(session, workspace, question, snapshot=None):
+def extended_answer(session, workspace, question, snapshot=None, *, user_id=None):
     text = simplify(question)
     refers_to_groups = re.search(
         r"\b(?:groups?|owe[sd]?|settlements?|funds?|reimbursements?)\b|\bparticipant balances?\b", text
@@ -26,6 +30,17 @@ def extended_answer(session, workspace, question, snapshot=None):
             text.strip(" ?.!"),
         )
     )
+    if user_id and re.search(r"\b(?:claims?|business approvals?)\b", text):
+        message, facts = claim_answer(session, user_id)
+        return {
+            "answer": message,
+            "action": "financial_query",
+            "interpretation": "local",
+            "fingerprint": (snapshot or make_snapshot(session, workspace))["fingerprint"],
+            "citations": [],
+            "facts": facts,
+            "navigation": "business",
+        }
     if not refers_to_groups and not refers_to_payments and not incoming_exclusion:
         return None
     if snapshot is None:
@@ -115,6 +130,19 @@ def extended_answer(session, workspace, question, snapshot=None):
         return result
 
     groups = groups_overview(session, workspace.id)
+    if user_id and not workspace.demo:
+        groups.extend(
+            session.scalars(
+                select(ExpenseGroup)
+                .join(GroupMember)
+                .join(Workspace)
+                .where(
+                    GroupMember.user_id == user_id,
+                    ExpenseGroup.workspace_id != workspace.id,
+                    ~Workspace.deleting,
+                )
+            )
+        )
     if not groups:
         return {**result, "answer": "There are no shared expense groups in this workspace."}
     candidates = [group for group in groups if matches_name(text, group.name)]
@@ -128,7 +156,8 @@ def extended_answer(session, workspace, question, snapshot=None):
     if len(candidates) != 1:
         return {**result, "answer": "Which group? " + ", ".join(group.name for group in candidates[:8]) + "."}
 
-    group = group_view(session, candidates[0], snapshot["rows"])
+    rows, owned = group_receipt_rows(session, workspace, candidates[0], snapshot["rows"])
+    group = group_view(session, candidates[0], rows)
     result.update({"fingerprint": group["fingerprint"], "navigation": "groups", "group_id": group["id"]})
     currency = group["currency"]
     people = [person for person in group["participants"] if matches_name(text, person["name"])]
@@ -174,6 +203,6 @@ def extended_answer(session, workspace, question, snapshot=None):
         )
     result["citations"] = [
         {"id": row["receipt_id"], "merchant": row["merchant"], "date": row["date"], "amount": row["amount"]}
-        for row in group["allocations"][:20]
+        for row in [item for item in group["allocations"] if item["receipt_id"] in owned][:20]
     ]
     return result

@@ -16,10 +16,14 @@ from sqlalchemy import func, select, text
 from starlette.datastructures import UploadFile
 from starlette.requests import ClientDisconnect
 
+from .accounting import register_accounting
+from .accounts import AccountAccess, Auth, ClaimWorkspace, account
 from .assistant import MAX_QUESTIONS, PLANNER, answer, ground_plan, local_plan, question_parts
+from .business import register_business
 from .config import Settings
 from .db import (
     JOB_ATTEMPTS,
+    AccountWorkspace,
     Audit,
     Database,
     Document,
@@ -37,7 +41,7 @@ from .db import (
     new_token,
 )
 from .documents import clean_filename, ocr_installed
-from .evidence import field_status, source_payment_method
+from .evidence import field_status, source_payment_kind, source_payment_method
 from .finance import finance, financial_view, units
 from .financial_queries import extended_answer
 from .fx import RETRY_DELAYS, fx_key
@@ -73,8 +77,6 @@ from .storage import PrivateStorage, StorageUnavailable
 from .telegram import TelegramTransport, telegram_ready
 from .telegram_routes import register_telegram_routes
 
-Auth = Annotated[str | None, Header(alias="Authorization")]
-
 
 def error(status, code, message):
     raise HTTPException(status, {"code": code, "message": message})
@@ -92,7 +94,24 @@ def view_workspace(workspace: Workspace) -> dict:
     }
 
 
-def owner(session, authorization: str | None, workspace_id: str | None = None, *, write=False):
+def owner(session, authorization, workspace_id: str | None = None, *, write=False):
+    if isinstance(authorization, AccountAccess):
+        requested = authorization.workspace_id or workspace_id
+        if not requested or workspace_id and workspace_id != requested:
+            error(404, "not_found", "Resource was not found in this workspace")
+        workspace = session.scalar(
+            select(Workspace)
+            .join(AccountWorkspace)
+            .where(
+                Workspace.id == requested,
+                AccountWorkspace.user_id == authorization.user_id,
+                ~Workspace.deleting,
+            )
+            .with_for_update(read=not write, of=Workspace)
+        )
+        if workspace is None:
+            error(404, "not_found", "Resource was not found in this workspace")
+        return workspace
     if not authorization or not authorization.startswith("Bearer ") or len(authorization) != 50:
         error(401, "workspace_token_required", "An active workspace token is required")
     hashed = digest(authorization[7:])
@@ -135,6 +154,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
     @asynccontextmanager
     async def lifespan(_):
         db.migrate()
+        api.state.account_client = httpx.Client(timeout=6, follow_redirects=False)
         if telegram_ready(config):
             service.notifications = NotificationDelivery(db, config, api.state.get_telegram_transport())
         worker = threading.Thread(target=service.run, name="receiptor-worker", daemon=True)
@@ -155,6 +175,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
         try:
             yield
         finally:
+            api.state.account_client.close()
             service.stop.set()
             service.wake.set()
             if start_worker:
@@ -276,7 +297,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             error(429, "rate_limit", "Too many requests. Try again later.")
 
     @api.post("/api/workspaces", status_code=201)
-    def create_workspace(body: WorkspaceInput, request: Request):
+    def create_workspace(body: WorkspaceInput, request: Request, authorization: Auth = None):
         token, hashed = new_token()
         with db.session(write=True) as session:
             throttle(session, request, "workspaces", 15)
@@ -294,6 +315,9 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             session.add(workspace)
             session.flush()
             result = view_workspace(workspace)
+            saved_account = isinstance(authorization, AccountAccess) and not body.demo
+            if saved_account:
+                session.add(AccountWorkspace(workspace_id=workspace.id, user_id=authorization.user_id))
             if body.demo:
                 files = configured_demo_files()
                 if not files:
@@ -302,7 +326,41 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 if any("error" in result for result in results):
                     error(503, "demo_capacity", "The service cannot queue the full synthetic pack right now")
         service.wake.set()
-        return {**result, "token": token}
+        return result if saved_account else {**result, "token": token}
+
+    @api.get("/api/accounts/workspaces")
+    def list_account_workspaces(authorization: Auth = None):
+        user_id = account(authorization)
+        with db.session() as session:
+            return [
+                view_workspace(workspace)
+                for workspace in session.scalars(
+                    select(Workspace)
+                    .join(AccountWorkspace)
+                    .where(AccountWorkspace.user_id == user_id, ~Workspace.deleting)
+                    .order_by(AccountWorkspace.created.desc())
+                )
+            ]
+
+    @api.post("/api/accounts/workspaces/claim")
+    def claim_workspace(body: ClaimWorkspace, authorization: Auth = None):
+        user_id = account(authorization)
+        with db.session(write=True) as session:
+            workspace = session.scalar(
+                select(Workspace)
+                .where(Workspace.id == body.workspace_id, ~Workspace.deleting, ~Workspace.demo)
+                .with_for_update()
+            )
+            if workspace is None:
+                error(404, "not_found", "Guest workspace was not found")
+            linked = session.get(AccountWorkspace, workspace.id)
+            if linked and linked.user_id == user_id:
+                return view_workspace(workspace)
+            if linked or not secrets.compare_digest(workspace.token_hash, digest(body.guest_token)):
+                error(404, "not_found", "Guest workspace was not found")
+            session.add(AccountWorkspace(workspace_id=workspace.id, user_id=user_id))
+            _, workspace.token_hash = new_token()
+            return view_workspace(workspace)
 
     @api.get("/api/workspaces/{workspace_id}")
     def get_workspace(workspace_id: str, authorization: Auth = None):
@@ -622,6 +680,9 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 **row,
                 "classification": {
                     "document_kind": row["document_kind"] or "unknown",
+                    "locked_kind": source_payment_kind(receipt.evidence)
+                    in ("payment", "history", "order_confirmation")
+                    or row["document_kind"] == "multiple",
                     "total_kind": financial.get("metadata", {}).get("total_kind", "unknown"),
                     "direction": payment.get("direction", "unknown"),
                     "status": payment.get("status", "unknown"),
@@ -729,7 +790,10 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 classification = body.classification.model_dump(exclude_none=True)
                 current_kind = previous["document_kind"]
                 new_kind = classification.pop("document_kind", current_kind)
-                if current_kind in ("payment", "history", "multiple") and new_kind != current_kind:
+                source_kind = source_payment_kind(receipt.evidence)
+                if (
+                    source_kind in ("payment", "history", "order_confirmation") or current_kind == "multiple"
+                ) and new_kind != current_kind:
                     error(
                         422,
                         "source_kind_conflict",
@@ -970,7 +1034,9 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             if len(parts) > 1:
                 snapshot = make_snapshot(session, workspace, include_reconciliation=True)
                 results = [
-                    extended_answer(session, workspace, part, snapshot)
+                    extended_answer(
+                        session, workspace, part, snapshot, user_id=getattr(authorization, "user_id", None)
+                    )
                     or answer(local_plan(part), snapshot, "local")
                     for part in parts[:MAX_QUESTIONS]
                 ]
@@ -992,7 +1058,9 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                         {cite["id"]: cite for result in results for cite in result["citations"]}.values()
                     )[:100],
                 }
-            extension = extended_answer(session, workspace, body.question)
+            extension = extended_answer(
+                session, workspace, body.question, user_id=getattr(authorization, "user_id", None)
+            )
             if extension is not None:
                 return extension
             local = local_plan(body.question)
@@ -1033,6 +1101,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             },
         )
 
+    register_accounting(api, db, owner, error)
+    register_business(api, service, owner, scoped, error)
     register_group_routes(api, service, owner, scoped, error)
     register_telegram_routes(api, service, owner, error)
     return api

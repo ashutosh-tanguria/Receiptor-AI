@@ -15,12 +15,17 @@ import { Studio } from "./studio";
 import { ReceiptIllustration, Brand, Dialog, Landing, Notice, Spinner } from "./ui";
 
 const SESSION = "receiptor-workspace-v1";
+import { Accounting } from "./accounting";
+import { Businesses } from "./business";
+import { AccountPanel, accountToken, accountWorkspace, accountsAvailable, rememberAccountWorkspace, restoreAccountWorkspace, useAccount } from "./accounts";
+
 const sections = [
   {id: "overview", label: "Overview", icon: ChartPie, description: "Verified spending and receipts that need attention."},
   {id: "inbox", label: "Inbox", icon: InboxIcon, description: "Upload originals and track each document through processing."},
   {id: "studio", label: "Verification Studio", icon: FileSearch, description: "Compare extracted fields with their source and resolve open items."},
   {id: "reconciliation", label: "Reconciliation", icon: GitCompareArrows, description: "Match payment confirmations and bank rows to the expenses they support."},
   {id: "groups", label: "Shared expenses", icon: UsersRound, description: "Split verified bills, track who paid and record settlements."},
+  {id: "business", label: "Business", icon: FileSearch, description: "Manage claims and review expense policy decisions."},
   {id: "ledger", label: "Expense ledger", icon: LayoutList, description: "Review original claims and amounts in your reporting currency."},
   {id: "insights", label: "Insights", icon: ChartNoAxesColumn, description: "Explore merchants, tax coverage, monthly spending and currencies."},
   {id: "assistant", label: "Assistant", icon: MessageSquareText, description: "Ask about spending and follow the answer back to receipts."},
@@ -40,7 +45,7 @@ function readWorkspace() {
 
 function saveWorkspace(workspace: Workspace | null) {
   try {
-    if (workspace) sessionStorage.setItem(SESSION, JSON.stringify(workspace));
+    if (workspace && !accountWorkspace(workspace)) sessionStorage.setItem(SESSION, JSON.stringify(workspace));
     else sessionStorage.removeItem(SESSION);
   } catch { /* The current workspace is still usable if storage is disabled. */ }
 }
@@ -99,7 +104,7 @@ function ReportingScope({workspace, busy, save}: {workspace: Workspace; busy: bo
 }
 
 function Conversation({send, history, busy, open, navigate}: {
-  send: (question: string) => void; history: {question: string; answer: Answer}[]; busy: boolean; open: (id: string) => void; navigate: (section:"reconciliation"|"groups", group?:string) => void;
+  send: (question: string) => void; history: {question: string; answer: Answer}[]; busy: boolean; open: (id: string) => void; navigate: (section:"reconciliation"|"groups"|"business", group?:string) => void;
 }) {
   return <section className="panel conversation">
     <div className="panel-head"><div className="file-heading"><span className="tool-icon"><MessageSquareText size={18}/></span>
@@ -113,7 +118,7 @@ function Conversation({send, history, busy, open, navigate}: {
         <div className="chat-answer">{answer.answer.split("\n").map((line, index) => <p key={index}>{line}</p>)}
           {!!answer.citations.length && <div className="citation-grid">{answer.citations.map(cite => <button key={cite.id} className="citation" onClick={() => open(cite.id)}>
             <span>{cite.merchant}</span><small>{cite.date || "Date unknown"}{cite.rate_date ? ` · FX ${cite.rate} on ${cite.rate_date}` : ""}</small><ArrowUpRight size={14}/></button>)}</div>}
-          {answer.navigation && <button className="text-button" onClick={() => navigate(answer.navigation!, answer.group_id)}>{answer.navigation === "groups" ? "Open group balances" : "Open reconciliation"} <ArrowUpRight size={14}/></button>}
+          {answer.navigation && <button className="text-button" onClick={() => navigate(answer.navigation!, answer.group_id)}>{answer.navigation === "groups" ? "Open group balances" : answer.navigation === "business" ? "Open business claims" : "Open reconciliation"} <ArrowUpRight size={14}/></button>}
           <small className="answer-meta">{answer.interpretation === "provider" ? "AI-interpreted question" : "Local query interpreter"} · Snapshot {answer.fingerprint.slice(0,12)}</small>
         </div>
       </article>)}
@@ -126,6 +131,9 @@ function Conversation({send, history, busy, open, navigate}: {
 function App() {
   const capture = useCapture();
   const [work, setWork] = useState<Workspace | null>(readWorkspace);
+  const {session, recovering, setRecovering} = useAccount();
+  const attemptedRestore = useRef("");
+  const [invitation, setInvitation] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(() => {
     try { return localStorage.getItem("receiptor-theme") === "dark" ? "dark" : "light"; }
     catch { return "light"; }
@@ -144,7 +152,7 @@ function App() {
   const [outcomes, setOutcomes] = useState<UploadResult[]>([]);
   const [drilldown, setDrilldown] = useState<{point: Point; context: string; fingerprint: string} | null>(null);
   const [proof, setProof] = useState<{kind: Inclusion; data: Proof | null; error: string} | null>(null);
-  const [modal, setModal] = useState<"settings" | "delete" | "new" | null>(null);
+  const [modal, setModal] = useState<"settings" | "delete" | "new" | "account" | null>(null);
   const [menu, setMenu] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [focusEvidence, setFocusEvidence] = useState<string>();
@@ -177,6 +185,39 @@ function App() {
 
   const workId = work?.id;
   const token = work?.token;
+  useEffect(() => {
+    if (!accountsAvailable) return;
+    const timer = window.setTimeout(() => {
+      const match = window.location.hash.match(/^#group-invite=([A-Za-z0-9_-]{43})$/);
+      if (match) {setInvitation(match[1]); setModal("account");}
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (recovering) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (workId && token?.startsWith("Receiptor ")) {
+        if (session) {
+          const refreshed = accountToken(workId, session);
+          if (refreshed !== token) setWork(current => current && current.id === workId ? {...current, token: refreshed} : current);
+        } else {
+          sessionGeneration.current++;
+          activeReceipt.current = "";
+          setWork(null); setSnapshot(null); setReceipt(null); setHistory([]); setProof(null);
+          setSection("overview");
+        }
+      } else if (!workId && session && attemptedRestore.current !== session.access_token) {
+        attemptedRestore.current = session.access_token;
+        const generation = sessionGeneration.current;
+        void restoreAccountWorkspace(session).then(next => {
+          if (active && next && sessionGeneration.current === generation) setWork(current => current ?? next);
+        }).catch(() => {});
+      }
+    }, 0);
+    return () => {active = false; window.clearTimeout(timer);};
+  }, [workId, token, session, recovering]);
+
   useEffect(() => {
     if (!workId || !token) return;
     let mounted = true;
@@ -229,11 +270,16 @@ function App() {
   async function start(demo: boolean) {
     setLoading(true); setNotice(""); setSuccess("");
     try {
-      const next = await json<Workspace>("/api/workspaces", undefined, {
+      const account = demo ? null : session;
+      const next = await json<Workspace>("/api/workspaces", account?.access_token, {
         method: "POST", body: JSON.stringify({name: demo ? "Chaos Pack" : "My workspace", demo}),
       });
+      if (account) {
+        next.token = accountToken(next.id, account);
+        rememberAccountWorkspace(next.id);
+      }
       sessionGeneration.current++; activeReceipt.current = ""; setWork(next); saveWorkspace(next);
-      setSnapshot(null); setSection("overview"); setModal(null); setOutcomes([]); setReceipt(null);
+      setSnapshot(null); setSection("overview"); setModal(invitation ? "account" : null); setOutcomes([]); setReceipt(null);
       setHistory([]); setAnswerGroup(undefined); setCategory(""); setProof(null);
     } catch (err) { setNotice(readableError(err)); }
     finally { setLoading(false); }
@@ -383,11 +429,24 @@ function App() {
     void mutate(async () => {
       await json(`/api/workspaces/${work.id}`, work.token, {method:"DELETE"});
       sessionGeneration.current++; activeReceipt.current = "";
+      if (accountWorkspace(work)) rememberAccountWorkspace(null);
       setWork(null); setModal(null); setSnapshot(null); setHistory([]); setReceipt(null); setProof(null); saveWorkspace(null);
     });
   }
 
-  if (!work) return <Landing sharedInfo={capture.shared ? "A shared receipt is ready. Start a workspace to review and upload it." : capture.shareError || (capture.offline ? "You’re offline. Reconnect to open a workspace." : "")} onStart={demo => void start(demo)} waiting={loading} error={notice}/>;
+  const accountPanel = (modal === "account" || recovering) && <AccountPanel
+    session={session} workspace={work} invitation={invitation} joined={groupId => {
+      setInvitation(null);
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      setModal(null); setAnswerGroup(groupId); setSection("groups");
+    }} recovering={recovering} finishRecovery={() => {setRecovering(false); setModal("account");}}
+    open={next => {
+      sessionGeneration.current++; activeReceipt.current = ""; setWork(next); saveWorkspace(null);
+      setSnapshot(null); setSection("overview"); setModal(invitation ? "account" : null); setOutcomes([]); setReceipt(null);
+      setHistory([]); setAnswerGroup(undefined); setCategory(""); setProof(null); setNotice(""); setSuccess("");
+    }}
+    close={() => {setModal(null); setRecovering(false);}} start={() => void start(false)}/>;
+  if (!work) return <><Landing account={accountsAvailable ? {title: session ? "Account" : "Sign in", open: () => setModal("account")} : undefined} sharedInfo={capture.shared ? "A shared receipt is ready. Start a workspace to review and upload it." : capture.shareError || (capture.offline ? "You’re offline. Reconnect to open a workspace." : "")} onStart={demo => void start(demo)} waiting={loading} error={notice}/>{accountPanel}</>;
   const providers = snapshot?.ai_providers ?? backend?.ai_providers ?? [];
   const lastExtract = snapshot?.usage.slice().reverse().find(call => call.purpose === "extract" && call.status === "ok");
   const fallback = snapshot?.rows.some(row => row.extraction_source === "ocr" && !!row.job.error);
@@ -410,11 +469,12 @@ function App() {
     <aside className={`sidebar ${menu ? "sidebar-open" : ""}`} aria-label="Workspace navigation">
       <div className="sidebar-brand"><Brand/><button className="icon-button mobile-only" aria-label="Close menu" onClick={() => setMenu(false)}><X size={18}/></button></div>
       <button className="workspace-switch" onClick={() => setModal("settings")}><span className="workspace-icon"><FolderOpen size={17}/></span>
-        <span><strong>{work.name}</strong><small>{work.demo ? "Synthetic workspace" : "Guest workspace"}</small></span><ChevronDown size={14}/></button>
-      <nav className="nav-items">{sections.map(({id,label,icon:Icon}) => <button key={id} onClick={() => go(id)}
+        <span><strong>{work.name}</strong><small>{work.demo ? "Synthetic workspace" : accountWorkspace(work) ? "Account workspace" : "Guest workspace"}</small></span><ChevronDown size={14}/></button>
+      <nav className="nav-items">{sections.filter(item => item.id !== "business" || accountWorkspace(work)).map(({id,label,icon:Icon}) => <button key={id} onClick={() => go(id)}
         aria-current={section === id ? "page" : undefined} className={section === id ? "nav-current" : ""}>
         <Icon size={17} strokeWidth={1.8}/><span>{label}</span>{id === "inbox" && pending > 0 && <small>{pending}</small>}</button>)}</nav>
       <div className="sidebar-bottom">
+        {accountsAvailable && <button onClick={() => {setMenu(false);setModal("account");}}><UsersRound size={17}/> {session ? "Account" : "Sign in"}</button>}
         <button onClick={() => {setMenu(false);setModal("settings");}}><SettingsIcon size={17}/> Settings</button>
         <button onClick={() => {setMenu(false);setModal("new");}}><Plus size={17}/> {work.demo ? "Start your own workspace" : "Open another workspace"}</button>
         <div className="sidebar-mode"><span className="signal-dot"/><div>{mode}{aiDetail && <div>{aiDetail}</div>}</div></div>
@@ -445,6 +505,7 @@ function App() {
             await json(`/api/workspaces/${work.id}/expenses/manual`, work.token, {method:"POST", body:JSON.stringify(entry)});
             await refresh(work);
           }, "Manual expense saved.")} rows={snapshot.rows} upload={files => void upload(files)} busy={busy} demo={work.demo} outcomes={outcomes} open={open}/> :
+          section === "business" && accountWorkspace(work) ? <Businesses key={work.id} workspace={work} rows={snapshot.rows}/> :
           section === "studio" ? <Studio focusEvidence={focusEvidence} receipt={receipt} rows={snapshot.rows} loading={receiptLoading} error={receiptError} token={work.token}
             open={open} save={saveReceipt} retry={retry}
             retryFx={id => void mutate(() => json(`/api/receipts/${id}/retry-fx`, work.token, {method:"POST"}), "Historical FX retry scheduled.")}
@@ -455,7 +516,7 @@ function App() {
           section === "insights" ? <Insights snapshot={snapshot} drill={drill}/> :
           section === "capture" ? <Capture key={work.id} workspace={work} installed={capture.standalone} install={capture.install} openInbox={() => go("inbox")}/> :
           section === "assistant" ? <Conversation history={history} busy={busy} send={send} open={open} navigate={(next, group) => {setAnswerGroup(group);go(next);}}/> :
-          <Reports snapshot={snapshot} loadShare={async () => {
+          <><Reports snapshot={snapshot} loadShare={async () => {
             const response = await api(`/api/workspaces/${work.id}/export?format=pdf`, work.token);
             if (response.headers.get("X-Receipt-Fingerprint") !== snapshot.fingerprint) {
               void refresh(work);
@@ -464,13 +525,14 @@ function App() {
             return response.blob();
           }} proof={id => void showProof(id)} busy={busy} exportFile={format => void mutate(() =>
             download(`/api/workspaces/${work.id}/export?format=${format}`, work.token, `receiptor-ledger.${format}`),
-            `${format.toUpperCase()} downloaded.`)}/>}
-        <div className="app-foot"><span><ShieldCheck size={14}/> Private guest workspace</span><span>Reference FX for expense reporting</span></div>
+            `${format.toUpperCase()} downloaded.`)}/><Accounting workspace={work} snapshot={snapshot}/></>}
+        <div className="app-foot"><span><ShieldCheck size={14}/> Private workspace</span><span>Reference FX for expense reporting</span></div>
       </div>
     </main>
     {snapshot && drilldown?.fingerprint === snapshot.fingerprint && <ReceiptDrill selection={drilldown} snapshot={snapshot} close={() => setDrilldown(null)} open={open}/>}
     {proof && <ProofDrawer kind={proof.kind} data={proof.data} error={proof.error} close={() => setProof(null)} open={open}
       fingerprint={snapshot?.fingerprint} refresh={() => void showProof(proof.kind)}/>}
+    {accountPanel}
     {modal === "settings" && <Dialog title="Workspace settings" onClose={() => setModal(null)}>
       {notice && <Notice>{notice}</Notice>}<SettingsForm workspace={work} busy={busy} save={savePreferences} remove={() => setModal("delete")} theme={theme} setTheme={setTheme}/>
     </Dialog>}

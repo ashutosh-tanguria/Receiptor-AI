@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     ai_global_daily_call_cap: int = Field(40, ge=0, le=500)
     ai_workspace_call_cap: int = Field(16, ge=0, le=100)
     supabase_url: str = ""
+    supabase_auth_publishable_key: str = ""
     supabase_service_role_key: SecretStr | None = None
     supabase_receipts_bucket: str = Field("receipts", pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     telegram_enabled: bool = False

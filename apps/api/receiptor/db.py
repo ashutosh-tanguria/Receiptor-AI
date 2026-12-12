@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    UniqueConstraint,
     create_engine,
     event,
     select,
@@ -61,6 +62,13 @@ class Workspace(Base):
     demo: Mapped[bool] = mapped_column(Boolean, default=False)
     deleting: Mapped[bool] = mapped_column(Boolean, default=False)
     revision: Mapped[int] = mapped_column(Integer, default=0)
+    created: Mapped[str] = mapped_column(String(32), default=timestamp)
+
+
+class AccountWorkspace(Base):
+    __tablename__ = "receiptor_account_workspaces"
+    workspace_id: Mapped[str] = mapped_column(ForeignKey(Workspace.id, ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), index=True)
     created: Mapped[str] = mapped_column(String(32), default=timestamp)
 
 
@@ -165,6 +173,47 @@ class Usage(Base):
     created: Mapped[str] = mapped_column(String(32), default=timestamp)
 
 
+class Business(Base):
+    __tablename__ = "receiptor_businesses"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey(Workspace.id, ondelete="CASCADE"), unique=True)
+    name: Mapped[str] = mapped_column(String(60))
+    currency: Mapped[str] = mapped_column(String(3))
+    policy: Mapped[dict] = mapped_column(DATA, default=dict)
+
+
+class BusinessMember(Base):
+    __tablename__ = "receiptor_business_members"
+    business_id: Mapped[str] = mapped_column(ForeignKey(Business.id, ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), primary_key=True, index=True)
+    role: Mapped[str] = mapped_column(String(12))
+
+
+class BusinessClaim(Base):
+    __tablename__ = "receiptor_business_claims"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    business_id: Mapped[str] = mapped_column(ForeignKey(Business.id, ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey(Workspace.id, ondelete="CASCADE"), index=True)
+    receipt_id: Mapped[str] = mapped_column(ForeignKey(Receipt.id, ondelete="CASCADE"))
+    claimant: Mapped[str] = mapped_column(String(36))
+    purpose: Mapped[str] = mapped_column(String(400))
+    state: Mapped[str] = mapped_column(String(20), default="draft")
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    data: Mapped[dict] = mapped_column(DATA, default=dict)
+    created: Mapped[str] = mapped_column(String(32), default=timestamp)
+    __table_args__ = (UniqueConstraint("business_id", "receipt_id"),)
+
+
+class BusinessEvent(Base):
+    __tablename__ = "receiptor_business_events"
+    claim_id: Mapped[str] = mapped_column(ForeignKey(BusinessClaim.id, ondelete="CASCADE"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor: Mapped[str] = mapped_column(String(36))
+    action: Mapped[str] = mapped_column(String(16))
+    detail: Mapped[str] = mapped_column(String(400))
+    created: Mapped[str] = mapped_column(String(32), default=timestamp)
+
+
 class PaymentImport(Base):
     __tablename__ = "receiptor_payment_imports"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -203,6 +252,25 @@ class ExpenseGroup(Base):
     participants: Mapped[list] = mapped_column(DATA)
     revision: Mapped[int] = mapped_column(Integer, default=0)
     created: Mapped[str] = mapped_column(String(32), default=timestamp)
+
+
+class GroupMember(Base):
+    __tablename__ = "receiptor_group_members"
+    group_id: Mapped[str] = mapped_column(ForeignKey(ExpenseGroup.id, ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), primary_key=True, index=True)
+    participant_id: Mapped[str] = mapped_column(String(36))
+    __table_args__ = (UniqueConstraint("group_id", "participant_id"),)
+
+
+class GroupInvite(Base):
+    __tablename__ = "receiptor_group_invites"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    group_id: Mapped[str] = mapped_column(ForeignKey(ExpenseGroup.id, ondelete="CASCADE"), index=True)
+    participant_id: Mapped[str] = mapped_column(String(36))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires: Mapped[int] = mapped_column(BigInteger)
+    consumed_by: Mapped[str | None] = mapped_column(String(36))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class GroupAllocation(Base):

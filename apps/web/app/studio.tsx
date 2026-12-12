@@ -195,7 +195,7 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
         {(payment ? ["document_kind", "total_kind", "direction", "status", "purpose"] as const :
           ["document_kind", "total_kind"] as const).map(key =>
           <label key={key}>{classificationLabels[key]}
-            <select value={draftClass[key]} disabled={key === "document_kind" && ["payment", "history", "multiple"].includes(current.document_kind)}
+            <select value={draftClass[key]} disabled={key === "document_kind" && !!current.locked_kind}
               onChange={event => setClassification(old => ({...old, [key]: event.target.value}))}>
               {classificationOptions[key].map(value => <option key={value} value={value}>{optionLabel(value)}</option>)}
             </select>

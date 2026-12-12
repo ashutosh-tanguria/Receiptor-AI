@@ -64,8 +64,8 @@ export function Dialog({title, children, onClose, wide = false}: {
   </dialog>;
 }
 
-export function Landing({onStart, waiting, error, hydrating = false, sharedInfo}: {
-  onStart: (demo: boolean) => void; waiting: boolean; error: string; hydrating?: boolean; sharedInfo?: string;
+export function Landing({onStart, waiting, error, hydrating = false, sharedInfo, account}: {
+  onStart: (demo: boolean) => void; waiting: boolean; error: string; hydrating?: boolean; sharedInfo?: string; account?: {title: string; open: () => void};
 }) {
   const [example, setExample] = useState("Verify");
   return <main className="landing">
@@ -78,6 +78,7 @@ export function Landing({onStart, waiting, error, hydrating = false, sharedInfo}
         <div className="landing-actions">
           <button className="button primary" onClick={() => onStart(false)} disabled={waiting || hydrating}>Start workspace <ArrowRight size={17}/></button>
           <button className="button secondary" onClick={() => onStart(true)} disabled={waiting || hydrating}>Try the Chaos Pack</button>
+          {account && <button className="button secondary" onClick={account.open}>{account.title}</button>}
         </div>
         {waiting && <Spinner label="Connecting to the receipt service. The first connection may take a minute."/>}
         {error && <Notice>{error}</Notice>}

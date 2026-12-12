@@ -1,5 +1,14 @@
 # Receiptor AI build status
 
+## Accounts, collaboration, claims and accounting release
+
+December 13, 2026, 01:58 IST. Engineering started from deployed source checkpoint `33e11a3`. The first local release commit was `96653cc`.
+
+- Account-owned workspaces use server-verified Supabase identities. Explicit guest claims preserve stored records and pairing, revoke the guest token and outlive guest expiry. Group invitations bind named participants to verified accounts. Policy checks, independent manager/finance decisions and reimbursements record their own history. Accounting exports use the canonical verified ledger.
+- Backend regression exited 0 with **67 tests** including actual Tesseract on synthetic receipts, simulated Supabase identity and simulated Telegram delivery. PostgreSQL 18 upgraded the synthetic legacy schema 8 to 11, reapplied migrations, preserved its workspace and enforced RLS and revoked Data API grants for seven added tables. Frontend lint, type checking and production build passed. Chromium with simulated identity passed account sign-in, guest claim, session restoration, invitation, role assignment, business access and sign-out at 390, 768 and 1280 px.
+- Local OCR recovered the payee and reference on the supplied private PhonePe screenshot. It read outgoing direction and left amount, currency, date and status unresolved. The independent synthetic case verifies the complete workflow including explicit INR 50 inclusion and Telegram outcome deduplication. The real screenshot stayed local.
+- Hosted accounts require publishable-key settings for the existing Supabase project and configured email delivery. Google OAuth, actual Telegram delivery, and imports into the named accounting applications require separate verification. [Deployment and account setup](docs/DEPLOYMENT.md) · [Financial workflows](docs/FINANCIAL_WORKFLOWS.md)
+
 ## Payment review checkpoint
 
 December 13, 2026, 01:36 IST. Started from `33e11a3`. No staged work was present. The local PhonePe image is ignored by Git.

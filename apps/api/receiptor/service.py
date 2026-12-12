@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, select
 from .config import ROOT, Settings
 from .db import (
     JOB_ATTEMPTS,
+    AccountWorkspace,
     Audit,
     Counter,
     Database,
@@ -67,6 +68,7 @@ def legacy_payment_can_reread(receipt, job):
         and document_kind(receipt) == "payment"
         and any(receipt.fields.get(key, {}).get("value") is None for key in ("total", "currency"))
         and all(field.get("source_kind") != "human" for field in receipt.fields.values())
+        and not receipt.result.get("metadata", {}).get("payment_review")
     )
 
 
@@ -500,7 +502,15 @@ class Service:
             session.execute(delete(TelegramNotification).where(TelegramNotification.expires < epoch))
             workspace = session.scalar(
                 select(Workspace)
-                .where(Workspace.deleting | (Workspace.created < cutoff))
+                .where(
+                    Workspace.deleting
+                    | (
+                        (Workspace.created < cutoff)
+                        & ~select(AccountWorkspace.workspace_id)
+                        .where(AccountWorkspace.workspace_id == Workspace.id)
+                        .exists()
+                    )
+                )
                 .order_by(Workspace.created, Workspace.id)
                 .limit(1)
                 .with_for_update(skip_locked=True)

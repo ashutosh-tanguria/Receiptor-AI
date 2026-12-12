@@ -1,11 +1,11 @@
 """Workspace-authorized endpoints for group splits and recorded transfers."""
 
-from typing import Annotated
-
-from fastapi import Header, Response
+from fastapi import Response
 from sqlalchemy import select
 
-from .db import ExpenseGroup, GroupAllocation, GroupEvent, Receipt, uid
+from .accounts import AccountAccess, Auth
+from .collaboration import register_collaboration
+from .db import ExpenseGroup, GroupAllocation, GroupEvent, GroupMember, Receipt, Workspace, uid
 from .group_reports import group_csv, group_pdf
 from .groups import (
     FUND,
@@ -19,6 +19,7 @@ from .groups import (
     display,
     eligible_receipt,
     get_group_data,
+    group_receipt_rows,
     group_view,
     groups_overview,
     minor,
@@ -29,16 +30,38 @@ from .groups import (
 from .ledger import make_snapshot
 from .notifications import outcome
 
-Auth = Annotated[str | None, Header(alias="Authorization")]
-
 
 def register_group_routes(api, service, owner, scoped, error):
     db = service.db
     prefix = "/api/workspaces/{workspace_id}/groups"
+    register_collaboration(api, db, prefix, owner, scoped, error)
 
     def scope(session, workspace_id, group_id, auth, *, write=False):
         workspace = owner(session, auth, workspace_id, write=write)
-        return workspace, scoped(session, ExpenseGroup, group_id, workspace)
+        group = session.scalar(
+            select(ExpenseGroup)
+            .join(Workspace)
+            .where(ExpenseGroup.id == group_id, ~Workspace.deleting)
+            .with_for_update(read=not write, of=ExpenseGroup)
+        )
+        if group and group.workspace_id == workspace.id:
+            return workspace, group, None
+        if group and isinstance(auth, AccountAccess) and not workspace.demo:
+            member = session.get(GroupMember, (group.id, auth.user_id))
+            if member:
+                return workspace, group, member
+        error(404, "not_found", "Group was not found")
+
+    def view(session, workspace, group, member):
+        rows, owned = group_receipt_rows(session, workspace, group)
+        result = group_view(session, group, rows)
+        result["eligible_receipts"] = [
+            receipt for receipt in result["eligible_receipts"] if receipt["id"] in owned
+        ]
+        result["participant_id"] = member.participant_id if member else None
+        for allocation in result["allocations"]:
+            allocation["own_receipt"] = allocation["receipt_id"] in owned
+        return result
 
     def existing(session, group, body):
         return session.scalar(
@@ -108,6 +131,21 @@ def register_group_routes(api, service, owner, scoped, error):
     def list_groups(workspace_id: str, authorization: Auth = None):
         with db.session() as session:
             workspace = owner(session, authorization, workspace_id)
+            owned = groups_overview(session, workspace.id)
+            joined = []
+            if isinstance(authorization, AccountAccess) and not workspace.demo:
+                joined = list(
+                    session.scalars(
+                        select(ExpenseGroup)
+                        .join(GroupMember)
+                        .join(Workspace)
+                        .where(
+                            GroupMember.user_id == authorization.user_id,
+                            ExpenseGroup.workspace_id != workspace.id,
+                            ~Workspace.deleting,
+                        )
+                    )
+                )
             return [
                 {
                     "id": group.id,
@@ -115,7 +153,7 @@ def register_group_routes(api, service, owner, scoped, error):
                     "currency": group.currency,
                     "participants": len(group.participants),
                 }
-                for group in groups_overview(session, workspace.id)
+                for group in (*owned, *joined)
             ]
 
     @api.post(prefix, status_code=201)
@@ -142,14 +180,15 @@ def register_group_routes(api, service, owner, scoped, error):
     @api.get(prefix + "/{group_id}")
     def get_group(workspace_id: str, group_id: str, authorization: Auth = None):
         with db.session() as session:
-            workspace, group = scope(session, workspace_id, group_id, authorization)
-            snapshot = make_snapshot(session, workspace)
-            return group_view(session, group, snapshot["rows"])
+            workspace, group, member = scope(session, workspace_id, group_id, authorization)
+            return view(session, workspace, group, member)
 
     @api.post(prefix + "/{group_id}/allocations")
     def allocate(workspace_id: str, group_id: str, body: AllocationInput, authorization: Auth = None):
         with db.session(write=not body.preview) as session:
-            workspace, group = scope(session, workspace_id, group_id, authorization, write=not body.preview)
+            workspace, group, member = scope(
+                session, workspace_id, group_id, authorization, write=not body.preview
+            )
             if not body.preview and (prior := existing(session, group, body)):
                 return {"revision": prior.revision, "replayed": True}
             check_revision(group, body)
@@ -169,6 +208,8 @@ def register_group_routes(api, service, owner, scoped, error):
                 error(409, "already_assigned", "This expense already has a shared allocation")
             try:
                 plan = allocation_plan(body, group, receipt)
+                if member and member.participant_id not in (plan["paid"] | plan["shares"]):
+                    raise ValueError("Include yourself as a payer or participant")
                 _, _, balances, fund, _ = get_group_data(session, group)
                 previous_spend = prior_allocation.data["paid"].get(FUND, 0) if prior_allocation else 0
                 if plan["paid"].get(FUND, 0) > previous_spend + fund["remaining"]:
@@ -206,13 +247,15 @@ def register_group_routes(api, service, owner, scoped, error):
         workspace_id: str, group_id: str, receipt_id: str, body: GroupMutation, authorization: Auth = None
     ):
         with db.session(write=True) as session:
-            _, group = scope(session, workspace_id, group_id, authorization, write=True)
+            workspace, group, member = scope(session, workspace_id, group_id, authorization, write=True)
             if prior := existing(session, group, body):
                 return {"revision": prior.revision, "replayed": True}
             check_revision(group, body)
             allocation = session.get(GroupAllocation, receipt_id)
             if not allocation or allocation.group_id != group.id:
                 error(404, "not_found", "Allocation was not found in this group")
+            if member:
+                scoped(session, Receipt, allocation.receipt_id, workspace)
             _, _, balances, _, _ = get_group_data(session, group)
             try:
                 watch_reimbursements(balances, allocation.data["paid"], {})
@@ -234,16 +277,24 @@ def register_group_routes(api, service, owner, scoped, error):
     @api.post(prefix + "/{group_id}/transfers")
     def transfer(workspace_id: str, group_id: str, body: TransferInput, authorization: Auth = None):
         with db.session(write=True) as session:
-            workspace, group = scope(session, workspace_id, group_id, authorization, write=True)
+            workspace, group, member = scope(session, workspace_id, group_id, authorization, write=True)
             if prior := existing(session, group, body):
                 return {"revision": prior.revision, "replayed": True}
             check_revision(group, body)
+            if member and (
+                body.sender != member.participant_id
+                or body.status != "pending"
+                or body.kind not in ("settlement", "contribution")
+            ):
+                error(403, "member_permission", "Members can propose their own contributions or settlements.")
             if body.evidence_id:
                 scoped(session, Receipt, body.evidence_id, workspace)
-            if body.kind == "settlement" and body.status == "confirmed":
-                view = group_view(session, group, make_snapshot(session, workspace)["rows"])
-                if view["stale"]:
-                    error(409, "allocation_review", "Review changed receipt allocations before settling")
+            if (
+                body.kind == "settlement"
+                and body.status == "confirmed"
+                and view(session, workspace, group, member)["stale"]
+            ):
+                error(409, "allocation_review", "Review changed receipt allocations before settling")
             _, _, balances, fund, _ = get_group_data(session, group)
             try:
                 details = body.model_dump(exclude={"revision", "request_key", "kind"})
@@ -263,10 +314,12 @@ def register_group_routes(api, service, owner, scoped, error):
         workspace_id: str, group_id: str, transfer_id: str, body: TransferDecision, authorization: Auth = None
     ):
         with db.session(write=True) as session:
-            workspace, group = scope(session, workspace_id, group_id, authorization, write=True)
+            workspace, group, member = scope(session, workspace_id, group_id, authorization, write=True)
             if prior := existing(session, group, body):
                 return {"revision": prior.revision, "replayed": True}
             check_revision(group, body)
+            if member:
+                error(403, "member_permission", "Only the group owner can confirm or reverse transfers.")
             _, _, balances, fund, transfers = get_group_data(session, group)
             transfer = next((item for item in transfers if item["id"] == transfer_id), None)
             if not transfer:
@@ -274,10 +327,8 @@ def register_group_routes(api, service, owner, scoped, error):
             if body.action == "confirm":
                 if transfer["status"] != "pending":
                     error(409, "transfer_state", "Only a pending transfer can be confirmed")
-                if transfer["kind"] == "settlement":
-                    view = group_view(session, group, make_snapshot(session, workspace)["rows"])
-                    if view["stale"]:
-                        error(409, "allocation_review", "Review changed receipt allocations before settling")
+                if transfer["kind"] == "settlement" and view(session, workspace, group, member)["stale"]:
+                    error(409, "allocation_review", "Review changed receipt allocations before settling")
                 try:
                     validate_transfer(transfer["kind"], transfer, balances, fund)
                 except ValueError as exc:
@@ -312,16 +363,16 @@ def register_group_routes(api, service, owner, scoped, error):
     @api.get(prefix + "/{group_id}/export")
     def export_group(workspace_id: str, group_id: str, format: str = "csv", authorization: Auth = None):
         with db.session() as session:
-            workspace, group = scope(session, workspace_id, group_id, authorization)
-            view = group_view(session, group, make_snapshot(session, workspace)["rows"])
+            workspace, group, member = scope(session, workspace_id, group_id, authorization)
+            report = view(session, workspace, group, member)
         if format not in ("csv", "pdf"):
             error(422, "unsupported_format", "Select CSV or PDF")
-        content = group_pdf(view) if format == "pdf" else group_csv(view)
+        content = group_pdf(report) if format == "pdf" else group_csv(report)
         return Response(
             content,
             media_type="application/pdf" if format == "pdf" else "text/csv",
             headers={
                 "Content-Disposition": f'attachment; filename="receiptor-group.{format}"',
-                "X-Receipt-Fingerprint": view["fingerprint"],
+                "X-Receipt-Fingerprint": report["fingerprint"],
             },
         )

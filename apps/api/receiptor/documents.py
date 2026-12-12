@@ -258,10 +258,10 @@ def wallet_page_lines(settings, page, lines):
         grayscale = ImageOps.grayscale(image)
         if grayscale.getextrema()[0] == grayscale.getextrema()[1]:
             return lines
-        gray = ImageOps.autocontrast(grayscale)
+        gray = ImageOps.autocontrast(grayscale, cutoff=1)
         if gray.resize((1, 1)).getpixel((0, 0)) > 112:
             return lines
-        enlarged = ImageOps.invert(gray).resize((page.width * 2, page.height * 2), Image.Resampling.LANCZOS)
+        enlarged = gray.resize((page.width * 2, page.height * 2), Image.Resampling.LANCZOS)
     output = io.BytesIO()
     enlarged.save(output, "PNG")
     expanded_page = Page(page.index, output.getvalue(), enlarged.width, enlarged.height, "")
@@ -278,7 +278,10 @@ def wallet_page_lines(settings, page, lines):
             for line in page_lines
         )
 
-    return sparse if has_reference(sparse) and not has_reference(lines) else lines
+    has_payment_amount = any(
+        line["score"] >= 65 and payment_money_line(line["text"].strip()) for line in lines
+    )
+    return sparse if has_reference(sparse) and (not has_reference(lines) or not has_payment_amount) else lines
 
 
 def reread_wallet_currency(settings: Settings, page: Page, lines: list[dict], budget: int) -> int:

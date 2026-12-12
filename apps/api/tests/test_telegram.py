@@ -641,6 +641,11 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
             cite["id"] for cite in compound["citations"]
         }
         assert client.get(f"{path}/analytics", headers=auth).json()["totals"]["verified"] == "1775.00"
+        export = f"{path}/accounting-export"
+        with_refund = client.post(export, headers=auth, json={}).json()
+        purchases_only = client.post(export, headers=auth, json={"include_refunds": False}).json()
+        assert with_refund["total"] == "1775.00" and with_refund["count"] == 5
+        assert purchases_only["total"] == "2125.00" and purchases_only["count"] == 4
 
         for index, cmd in enumerate(
             ("/help", "/groups", "/balances", "/notifications", "/summary", "/pending"), 20

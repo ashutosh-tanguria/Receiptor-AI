@@ -239,7 +239,7 @@ test("tax evidence and corrections reconcile with insights and a filtered CSV", 
   await page.getByLabel("Reporting currency", {exact:true}).selectOption("USD");
   await page.getByRole("button", {name:"Apply", exact:true}).click();
   await expect(page.getByRole("button", {name:"USD", exact:true})).toBeVisible();
-  await expect(page.getByText("USD", {exact:true}).last()).toBeVisible();
+  await expect(page.locator(".report-content dd").filter({hasText:/^USD$/})).toBeVisible();
 });
 
 test("payment evidence links once and the group ledger records a partial settlement", async ({page}) => {
@@ -427,4 +427,34 @@ test("Telegram preferences persist and receipt links open the authorized studio"
   await page.goto(`/?receipt=${rows.receipt_id}`);
   await expect(page.getByRole("heading", {name:"Manual expense"})).toBeVisible();
   await expect(page.getByLabel("Merchant", {exact:true})).toHaveValue("Synthetic receipt link");
+});
+
+test("mobile wallet review enters verified spending once and previews the accounting export", async ({page}) => {
+  await page.setViewportSize({width:375,height:820});
+  await page.goto("/");
+  await page.getByRole("button", {name:"Start workspace"}).click();
+  await page.getByRole("button", {name:"Upload receipts"}).click();
+  await page.locator("#receipt-input").setInputFiles(fixture("payment_success.png"));
+  const payment = page.getByRole("row").filter({hasText:"payment_success.png"});
+  await payment.getByRole("button", {name:"Open payment_success.png", exact:true}).click();
+  await expect(page.getByLabel("Document type")).toHaveValue("payment");
+  await page.getByLabel("Amount means").selectOption("paid");
+  await page.getByLabel("Payment direction").selectOption("outgoing");
+  await page.getByLabel("Payment status").selectOption("successful");
+  await page.getByLabel("Payment purpose").selectOption("merchant_expense");
+  await page.getByRole("button", {name:"Save changes"}).click();
+  await expect(page.getByText("Corrections saved.")).toBeVisible();
+  await expect(page.getByRole("button", {name:"Save changes"})).toBeDisabled();
+  await expect(page.locator(".studio-indicators")).toContainText("Verified");
+  await page.getByRole("button", {name:"Open menu"}).click();
+  await page.getByRole("button", {name:"Reports", exact:true}).click();
+  await page.getByRole("button", {name:"Preview export"}).click();
+  await expect(page.getByText("1 record · INR 850.00")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", {name:"Download accounting file"}).click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("receiptor-generic.csv");
+  expect(readFileSync((await file.path())!, "utf8")).toContain("850.00");
 });

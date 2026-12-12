@@ -6,11 +6,10 @@ from fastapi import Header, Request
 from sqlalchemy import delete, select
 from starlette.concurrency import run_in_threadpool
 
+from .accounts import Auth
 from .db import TelegramBinding, TelegramPairing, TelegramPreference
 from .notifications import NotificationPreferences, cancel_notifications, next_summary, preferences_for
 from .telegram import TelegramCapture, create_pairing, telegram_ready, webhook_key
-
-Auth = Annotated[str | None, Header(alias="Authorization")]
 
 
 def register_telegram_routes(api, service, owner, error):

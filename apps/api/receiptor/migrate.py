@@ -20,11 +20,18 @@ def secure_tables(connection, tables):
 
 def apply(engine):
     from .db import (
+        AccountWorkspace,
         Base,
+        Business,
+        BusinessClaim,
+        BusinessEvent,
+        BusinessMember,
         ExpenseGroup,
         FXAttempt,
         GroupAllocation,
         GroupEvent,
+        GroupInvite,
+        GroupMember,
         PaymentDecision,
         PaymentImport,
         PaymentImportSource,
@@ -109,6 +116,29 @@ def apply(engine):
             Base.metadata.create_all(connection, tables=tables, checkfirst=True)
             secure_tables(connection, tables)
             connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (8)"))
+
+        if 9 not in versions:
+            tables = [AccountWorkspace.__table__]
+            Base.metadata.create_all(connection, tables=tables, checkfirst=True)
+            secure_tables(connection, tables)
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (9)"))
+
+        if 10 not in versions:
+            tables = [GroupMember.__table__, GroupInvite.__table__]
+            Base.metadata.create_all(connection, tables=tables, checkfirst=True)
+            secure_tables(connection, tables)
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (10)"))
+
+        if 11 not in versions:
+            tables = [
+                Business.__table__,
+                BusinessMember.__table__,
+                BusinessClaim.__table__,
+                BusinessEvent.__table__,
+            ]
+            Base.metadata.create_all(connection, tables=tables, checkfirst=True)
+            secure_tables(connection, tables)
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (11)"))
 
 
 if __name__ == "__main__":

@@ -26,6 +26,9 @@
 
 By **Ashutosh Tanguria, IIT Kharagpur**. [Live app](https://receiptor-ai-xi.vercel.app) · [API health](https://receiptor-api.onrender.com/health) · [Official problem statement](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2)
 
+
+Verified outgoing merchant payments can be recorded directly in Verification Studio. Account-enabled deployments also support saved guest workspaces, participant invitations and a business claim review workflow. Reports generate generic accounting CSV, Zoho Books mapping CSV, QuickBooks bank-upload CSV and TallyPrime journal XML. [Workflow guide](docs/FINANCIAL_WORKFLOWS.md) · [Account setup](docs/DEPLOYMENT.md#enable-permanent-accounts-on-the-existing-supabase-project)
+
 ## Why Receiptor AI
 
 Expense reporting often starts with a batch of photos and PDFs in different languages and currencies. A readable receipt can still leave open questions. Which tax was printed? What was the exchange rate on that date? Did the invoice and bank entry describe the same purchase? Receiptor keeps the document, suggested fields, corrections, and reporting decisions together so someone can retrace the total.

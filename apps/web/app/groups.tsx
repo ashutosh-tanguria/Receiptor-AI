@@ -13,10 +13,10 @@ type Split = {receipt_id: string; amount: string; paid: Record<string,string>; s
 type Transfer = {id: string; sender: string | null; receiver: string | null; kind: string; amount: string; date: string; status: string; note: string; evidence_id?: string};
 type Balance = Record<"net" | "paid" | "owes" | "contributed" | "sent" | "received" | "reimbursed" | "returned", string>;
 type Group = Omit<GroupItem, "participants"> & {
-  participants: Person[]; revision: number; fingerprint: string; allocated_total: string; unfunded: string; stale: string[];
+  participants: Person[]; participant_id?: string | null; revision: number; fingerprint: string; allocated_total: string; unfunded: string; stale: string[];
   balances: Record<string, Balance>; fund: Record<"contributions" | "spent" | "returned" | "reimbursed" | "remaining", string>;
   suggestions: Pick<Transfer, "sender" | "receiver" | "amount">[]; transfers: Transfer[]; eligible_receipts: Receipt[];
-  allocations: (Split & {merchant: string; date: string; stale: boolean})[];
+  allocations: (Split & {merchant: string; date: string; stale: boolean; own_receipt?: boolean})[];
 };
 
 const readError = (error: unknown) => error instanceof Error ? error.message : "The operation could not be completed.";
@@ -137,11 +137,11 @@ function GroupTransfers({group, endpoint, token, changed}: {
   group: Group; endpoint: string; token: string; changed: () => Promise<void>;
 }) {
   const [kind, setKind] = useState("settlement");
-  const [sender, setSender] = useState("");
+  const [sender, setSender] = useState(group.participant_id ?? "");
   const [receiver, setReceiver] = useState("");
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(() => new Date().toLocaleDateString("sv-SE"));
-  const [status, setStatus] = useState("confirmed");
+  const [status, setStatus] = useState(group.participant_id ? "pending" : "confirmed");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [waiting, setWaiting] = useState(false);
@@ -173,7 +173,7 @@ function GroupTransfers({group, endpoint, token, changed}: {
     <div className="panel-head"><div><h2>Settlements and shared funds</h2><p>Record payments you made outside Receiptor.</p></div><CircleDollarSign size={19}/></div>
     <div className="extension-body stack">
       {!!group.suggestions.length && <div className="source-list">Suggested settlements
-        {group.suggestions.map(item => <button key={`${item.sender}-${item.receiver}`} className="button secondary small" onClick={() => {
+        {group.suggestions.filter(item => !group.participant_id || group.participant_id === item.sender).map(item => <button key={`${item.sender}-${item.receiver}`} className="button secondary small" onClick={() => {
           setKind("settlement"); setSender(item.sender ?? ""); setReceiver(item.receiver ?? ""); setAmount(item.amount); setKey("");
         }}>{personName(item.sender)} <ArrowRight size={13}/> {personName(item.receiver)} · {currencyText(item.amount, group.currency)}</button>)}
       </div>}
@@ -181,9 +181,9 @@ function GroupTransfers({group, endpoint, token, changed}: {
         <div className="extension-fields">
           <label>Transfer type<select value={kind} onChange={event => setKind(event.target.value)}>
             <option value="settlement">Settlement</option><option value="contribution">Advance contribution</option>
-            <option value="fund_return">Return unused funds</option><option value="reimbursement">Fund reimbursement</option>
+            {!group.participant_id && <><option value="fund_return">Return unused funds</option><option value="reimbursement">Fund reimbursement</option></>}
           </select></label>
-          {["settlement","contribution"].includes(kind) && <label>Sender<select required value={sender} onChange={event => setSender(event.target.value)}>
+          {["settlement","contribution"].includes(kind) && <label>Sender<select required disabled={!!group.participant_id} value={sender} onChange={event => setSender(event.target.value)}>
             <option value="">Select participant</option>{group.participants.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
           </select></label>}
           {kind !== "contribution" && <label>Receiver<select required value={receiver} onChange={event => setReceiver(event.target.value)}>
@@ -191,16 +191,16 @@ function GroupTransfers({group, endpoint, token, changed}: {
           </select></label>}
           <label>Amount ({group.currency})<input required inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)}/></label>
           <label>Date<input type="date" required value={date} onChange={event => setDate(event.target.value)}/></label>
-          <label>Status<select value={status} onChange={event => setStatus(event.target.value)}><option value="confirmed">Confirmed</option><option value="pending">Pending</option></select></label>
+          <label>Status<select disabled={!!group.participant_id} value={status} onChange={event => setStatus(event.target.value)}><option value="confirmed">Confirmed</option><option value="pending">Pending</option></select></label>
           <label>Note<input maxLength={180} value={note} onChange={event => setNote(event.target.value)}/></label>
         </div>
         {error && <Notice>{error}</Notice>}
-        <div><button className="button primary" disabled={waiting}>Record transfer</button></div>
+        <div><button className="button primary" disabled={waiting}>{group.participant_id ? "Propose transfer" : "Record transfer"}</button></div>
       </form>
       {!!group.transfers.length && <div className="table-scroll"><table className="data-table"><thead><tr><th>Date</th><th>Type</th><th>Transfer</th><th>Amount</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>{group.transfers.map(item => <tr key={item.id}><td>{item.date}</td><td>{readable(item.kind)}</td><td>{personName(item.sender)} → {personName(item.receiver)}{item.note && <small>{item.note}</small>}</td><td>{currencyText(item.amount, group.currency)}</td><td>{item.status}</td>
-          <td>{item.status === "pending" && <button className="text-button" disabled={waiting} onClick={() => void save(`${endpoint}/transfers/${item.id}/decision`, {action:"confirm"})}>Confirm</button>}
-            {item.status !== "reversed" && <button className="text-button" disabled={waiting} onClick={() => void save(`${endpoint}/transfers/${item.id}/decision`, {action:"reverse"})}>Reverse</button>}</td></tr>)}</tbody>
+          <td>{!group.participant_id && item.status === "pending" && <button className="text-button" disabled={waiting} onClick={() => void save(`${endpoint}/transfers/${item.id}/decision`, {action:"confirm"})}>Confirm</button>}
+            {!group.participant_id && item.status !== "reversed" && <button className="text-button" disabled={waiting} onClick={() => void save(`${endpoint}/transfers/${item.id}/decision`, {action:"reverse"})}>Reverse</button>}</td></tr>)}</tbody>
       </table></div>}
     </div>
   </section>;
@@ -210,6 +210,7 @@ export function Groups({workspace, open, initialGroup}: {workspace: Workspace; o
   const [groups, setGroups] = useState<GroupItem[]>();
   const [selected, setSelected] = useState(initialGroup ?? "");
   const [detail, setDetail] = useState<Group>();
+  const [revision, setRevision] = useState(0);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [members, setMembers] = useState("");
@@ -227,7 +228,7 @@ export function Groups({workspace, open, initialGroup}: {workspace: Workspace; o
       if (!controller.signal.aborted) setError(readError(err));
     });
     return () => controller.abort();
-  }, [prefix, workspace.token]);
+  }, [prefix, workspace.token, revision]);
   useEffect(() => {
     if (!selected) return;
     const controller = new AbortController();
@@ -274,7 +275,7 @@ export function Groups({workspace, open, initialGroup}: {workspace: Workspace; o
   if (workspace.demo) return <Empty title="Start a workspace to split receipts" message="Groups use verified receipts from your own workspace."/>;
   return <div className="stack">
     {error && <Notice>{error}</Notice>}
-    <section className="panel"><div className="panel-head"><div><h2>Your groups</h2><p>Participants are records in this workspace.</p></div>
+    <section className="panel"><div className="panel-head"><div><h2>Your groups</h2><p>Split expenses and track what each participant owes.</p></div>
       <button className="button primary small" onClick={() => setCreating(!creating)}>{creating ? "Close form" : "New group"}</button></div>
       <div className="extension-body stack">
         {creating && <form className="stack" onSubmit={event => void create(event)}>
@@ -292,6 +293,10 @@ export function Groups({workspace, open, initialGroup}: {workspace: Workspace; o
     </section>
     {selected && !group && !error && <Spinner label="Loading group balances…"/>}
     {group && <>
+      {workspace.token.startsWith("Receiptor ") && <GroupMembership key={group.id} group={group} endpoint={endpoint}
+        token={workspace.token} changed={async () => {await refresh(); setRevision(current => current + 1);}}
+        leave={() => {setRevision(current => current + 1); setSelected(""); setDetail(undefined);}}/>}
+      {group.participant_id && <Notice tone="note">Your balance: {currencyText(group.balances[group.participant_id].net, group.currency)}</Notice>}
       {!!group.stale.length && <Notice tone="note">Review changed receipt allocations before confirming new settlements.</Notice>}
       <section className="panel">
         <div className="panel-head"><div><h2>{group.name}</h2><p>Recorded amounts in {group.currency}</p></div>
@@ -312,9 +317,10 @@ export function Groups({workspace, open, initialGroup}: {workspace: Workspace; o
         <div className="panel-head"><div><h2>Receipt allocations</h2><p>Use verified receipts in {group.currency}.</p></div>
           <button className="button primary small" disabled={!group.eligible_receipts.length} onClick={() => setEditor("")}>Split a receipt</button></div>
         {group.allocations.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>Expense</th><th>Allocated</th><th>Unfunded</th><th>Method</th><th>Action</th></tr></thead>
-          <tbody>{group.allocations.map(item => <tr key={item.receipt_id}><td><button className="text-button" onClick={() => open(item.receipt_id)}>{item.merchant} <ArrowUpRight size={13}/></button><small>{item.date}</small></td>
+          <tbody>{group.allocations.map(item => <tr key={item.receipt_id}><td>{item.own_receipt === false ? item.merchant : <button className="text-button" onClick={() => open(item.receipt_id)}>{item.merchant} <ArrowUpRight size={13}/></button>}<small>{item.date}</small></td>
             <td>{currencyText(item.amount, group.currency)}</td><td>{currencyText(item.unfunded, group.currency)}</td><td>{item.stale ? "Review required" : item.method}</td>
-            <td><div className="inline-actions"><button className="text-button" onClick={() => setEditor(item.receipt_id)}>Edit split</button><button className="text-button" onClick={() => setRemove(item.receipt_id)}>Remove allocation</button></div></td></tr>)}</tbody></table></div> :
+            <td><div className="inline-actions">{item.own_receipt !== false && <button className="text-button" onClick={() => setEditor(item.receipt_id)}>Edit split</button>}
+              {(!group.participant_id || item.own_receipt !== false) && <button className="text-button" onClick={() => setRemove(item.receipt_id)}>Remove allocation</button>}</div></td></tr>)}</tbody></table></div> :
           <Empty title="No allocated receipts" message="Choose a verified receipt to work out each participant’s share."/>}
       </section>
       {remove && <Notice tone="note"><strong>Remove this shared allocation?</strong><p>The original receipt stays in your expense ledger. Recorded transfers stay in the group history.</p>
@@ -324,4 +330,82 @@ export function Groups({workspace, open, initialGroup}: {workspace: Workspace; o
       <GroupTransfers key={group.id} group={group} endpoint={endpoint} token={workspace.token} changed={refresh}/>
     </>}
   </div>;
+}
+
+
+type Membership = {linked: string[]; invitations: {id: string; participant_id: string; expires: number}[]};
+
+function GroupMembership({group, token, endpoint, changed, leave}: {
+  group: Group; token: string; endpoint: string; changed: () => Promise<void>; leave: () => void;
+}) {
+  const [info, setInfo] = useState<Membership>();
+  const [name, setName] = useState(group.name);
+  const [participant, setParticipant] = useState("");
+  const [inviteUrl, setInviteUrl] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const member = !!group.participant_id;
+  useEffect(() => {
+    if (member) return;
+    const controller = new AbortController();
+    void json<Membership>(endpoint + "/members", token, {signal:controller.signal}).then(setInfo)
+      .catch(err => { if (!controller.signal.aborted) setError(readError(err)); });
+    return () => controller.abort();
+  }, [endpoint, token, member]);
+  async function run(action: () => Promise<void>) {
+    setBusy(true); setError("");
+    try { await action(); }
+    catch (err) { setError(readError(err)); }
+    finally { setBusy(false); }
+  }
+  const update = async () => setInfo(await json<Membership>(endpoint + "/members", token));
+  return <section className="panel">
+    <div className="panel-head"><div><h2>Group access</h2><p>{member ? "You joined as a participant." : "Give a participant access to this group."}</p></div></div>
+    <div className="extension-body stack">
+      {error && <Notice>{error}</Notice>}
+      {member ? <div className="inline-actions">
+        {confirmLeave && <span>Your recorded allocations and balances stay in the group.</span>}
+        <button className="button secondary" disabled={busy} onClick={() => {
+          if (!confirmLeave) {setConfirmLeave(true); return;}
+          void run(async () => {await json(`/api/group-memberships/${group.id}`, token, {method:"DELETE"}); leave();});
+        }}>{confirmLeave ? "Confirm leaving group" : "Leave group"}</button>
+      </div> : <>
+        <form className="inline-actions" onSubmit={event => {
+          event.preventDefault();
+          void run(async () => {await json(endpoint, token, {method:"PATCH", body:JSON.stringify({name})}); await changed();});
+        }}>
+          <label>Group name<input required maxLength={60} value={name} onChange={event => setName(event.target.value)}/></label>
+          <button className="button secondary" disabled={busy || name.trim() === group.name}>Save name</button>
+        </form>
+        {info && <>
+          <form className="inline-actions" onSubmit={event => {
+            event.preventDefault();
+            void run(async () => {
+              const invite = await json<{token: string}>(endpoint + "/invitations", token, {method:"POST", body:JSON.stringify({participant_id: participant})});
+              setInviteUrl(`${window.location.origin}/#group-invite=${invite.token}`);
+              await update();
+            });
+          }}>
+            <label>Participant to invite<select required value={participant} onChange={event => setParticipant(event.target.value)}>
+              <option value="">Select a participant</option>
+              {group.participants.filter(person => !info.linked.includes(person.id)).map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+            </select></label>
+            <button className="button secondary" disabled={busy || !participant}>Create invitation</button>
+          </form>
+          {inviteUrl && <label>Invitation link · expires in 24 hours<input readOnly value={inviteUrl} onFocus={event => event.target.select()}/></label>}
+          {group.participants.map(person => {
+            const invitation = info.invitations.find(item => item.participant_id === person.id);
+            const joined = info.linked.includes(person.id);
+            if (!joined && !invitation) return null;
+            return <div key={person.id} className="inline-actions"><span>{person.name} · {joined ? "Joined" : "Invited"}</span>
+              <button className="text-button" disabled={busy} onClick={() => void run(async () => {
+                await json(endpoint + (invitation ? `/invitations/${invitation.id}` : `/members/${person.id}`), token, {method:"DELETE"});
+                setInviteUrl(""); await update();
+              })}>{invitation ? "Revoke invitation" : "Remove access"}</button></div>;
+          })}
+        </>}
+      </>}
+    </div>
+  </section>;
 }

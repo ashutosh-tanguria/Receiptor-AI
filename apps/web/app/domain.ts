@@ -53,7 +53,7 @@ export const taxLabel = (label: string) => ({
   cgst: "CGST", sgst: "SGST", igst: "IGST", utgst: "UTGST", gst: "GST", vat: "VAT", cess: "Cess",
   "sales tax": "Sales tax", tax: "Unallocated tax",
 })[label] ?? label;
-export type Classification = Record<"document_kind" | "total_kind" | "direction" | "status" | "purpose" | "method", string> & {masked_reference?: string | null};
+export type Classification = Record<"document_kind" | "total_kind" | "direction" | "status" | "purpose" | "method", string> & {masked_reference?: string | null; locked_kind?: boolean};
 export type Receipt = Row & {
   classification: Classification;
   fields: Record<string, Field>; evidence: Evidence[]; fingerprint: string;
@@ -71,7 +71,7 @@ export type Receipt = Row & {
 export type Proof = Snapshot & { kind: Inclusion; stale: boolean; included: Row[]; other: Row[]; method: string };
 export type UploadResult = { name: string; receipt_id?: string; state?: string; error?: string };
 export type Answer = {
-  answer: string; interpretation: string; fingerprint: string; navigation?: "reconciliation" | "groups"; group_id?: string;
+  answer: string; interpretation: string; fingerprint: string; navigation?: "reconciliation" | "groups" | "business"; group_id?: string;
   citations: { id: string; merchant: string; date: string | null; amount: string | null; rate: string | null; rate_date: string | null }[];
 };
 export type Ready = { status: string; ocr: boolean; ai_configured: boolean; ai_providers?: string[]; mode: string };
@@ -130,7 +130,7 @@ export class ApiError extends Error {
 }
 export async function api(path: string, token?: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (token) headers.set("Authorization", token.startsWith("Receiptor ") ? token : `Bearer ${token}`);
   if (typeof init.body === "string") headers.set("Content-Type", "application/json");
   let response: Response;
   try {

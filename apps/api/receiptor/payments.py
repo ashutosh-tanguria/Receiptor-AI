@@ -22,6 +22,7 @@ REF = re.compile(
     r"^(?:ref(?:erence)?(?:\s+(?:number|no\.?))?|(?:upi\s+)?transaction\s+(?:id|ref(?:erence)?(?:\s+(?:id|number|no\.?))?)|utr(?:\s+(?:number|no\.?))?)\s*[:#]?\s*([\w*-]+)$",
     re.IGNORECASE,
 )
+UTR = re.compile(r"^utr(?:\s+(?:number|no\.?))?\s*[:#]?\s*(\d{8,24})(?!\d)", re.IGNORECASE)
 TRANSFER_NAME = re.compile(r"^(?:paid to|sent to|received from|payee|merchant)\s*:?\s+(.+)$", re.IGNORECASE)
 
 
@@ -139,7 +140,7 @@ def extract_record(lines, receipt_id, filename, *, history):
     for line in lines:
         original = line["text"].strip()
         text = simplify(original)
-        reference = REF.match(original)
+        reference = UTR.match(original) or REF.match(original)
         if reference:
             (utrs if text.startswith("utr") else refs).append((reference[1], line))
             continue

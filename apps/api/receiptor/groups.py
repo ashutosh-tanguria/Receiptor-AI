@@ -327,6 +327,24 @@ def get_group_data(session, group):
     return allocations, events, balances, fund, transfers
 
 
+def group_receipt_rows(session, workspace, group, own_rows=None):
+    from .db import Receipt, Workspace
+    from .ledger import make_snapshot
+
+    rows = own_rows if own_rows is not None else make_snapshot(session, workspace)["rows"]
+    allocated = session.execute(
+        select(Receipt.id, Receipt.workspace_id)
+        .join(GroupAllocation, GroupAllocation.receipt_id == Receipt.id)
+        .where(GroupAllocation.group_id == group.id, Receipt.workspace_id != workspace.id)
+    ).all()
+    sources = {workspace_id for _, workspace_id in allocated}
+    shared_ids = {identifier for identifier, _ in allocated}
+    shared = []
+    for source in session.scalars(select(Workspace).where(Workspace.id.in_(sources), ~Workspace.deleting)):
+        shared.extend(row for row in make_snapshot(session, source)["rows"] if row["id"] in shared_ids)
+    return [*rows, *shared], {row["id"] for row in rows}
+
+
 def group_view(session, group, rows):
     allocations, events, balances, fund, transfers = get_group_data(session, group)
     by_id = {row["id"]: row for row in rows}

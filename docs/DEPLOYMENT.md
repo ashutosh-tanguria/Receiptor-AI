@@ -6,13 +6,13 @@ The live frontend runs on Vercel and the API runs on Render with private Supabas
 
 1. The configured Supabase project now has a **private** `receipts` bucket, limited to JPG, PNG and PDF originals up to 10 MiB. Reuse that bucket for this deployment.
 2. In Supabase, select **Connect → Session pooler → URI**. Copy the complete URI with its username, pooler host, port and database. Replace the password placeholder with the database password, percent-encoding special characters, and use `?sslmode=require` (or append `&sslmode=require` if options are already present). The Storage secret and database password serve different APIs. Use the project origin for `SUPABASE_URL`. Keep these values in the ignored local `.env` and Render server secrets. The database role needs to own the app tables and run migrations. [Supabase connection strings](https://supabase.com/docs/guides/database/connecting-to-postgres)
-3. Apply schema versions 1–8 at first authorized startup, or run migrations explicitly before connecting traffic.
+3. Apply schema versions 1–11 at first authorized startup, or run migrations explicitly before connecting traffic.
 
    ```sh
    uv --directory apps/api run --frozen python -m receiptor.migrate
    ```
 
-Originals transfer from a transactionally staged database blob to the private bucket, with scoped object keys. Authorized previews are served as JPEG through FastAPI. Guest tokens are stored as hashes in Postgres. Deletion revokes access first and retries storage cleanup. The worker also picks up workspaces after their 10-day lifetime.
+Originals transfer from a transactionally staged database blob to the private bucket, with scoped object keys. Authorized previews are served as JPEG through FastAPI. Guest tokens are stored as hashes in Postgres. Deletion revokes access first and retries storage cleanup. The worker expires unclaimed guest workspaces after 10 days. Account-owned workspaces survive this expiry.
 
 ## Render Docker API
 
@@ -48,3 +48,14 @@ The smoke uploads a newly generated synthetic JPG, a scanned PDF, a native Frenc
 The web manifest and service worker ship with the frontend. Test installation on an actual compatible device over HTTPS. Confirm that a shared document waits for approval before upload and that offline mode shows the reconnect screen. The worker caches its public offline page. Private files, report responses and bearer tokens remain out of its cache.
 
 Telegram defaults to disabled. For a hosted bot test, start with an authorized private test chat, set `TELEGRAM_MODE=webhook` and follow the owner setup before registering the HTTPS route. Confirm recreation and revocation of the pairing, one durable job for a repeated update, and authorized `/status` and `/report` commands. Free hosting sleep can delay processing. [Owner setup](../OWNER_SETUP.md#optional-telegram-owner-setup)
+
+
+## Enable permanent accounts on the existing Supabase project
+
+1. In Supabase **Authentication → URL Configuration**, set the Site URL to `https://receiptor-ai-xi.vercel.app` and allow `https://receiptor-ai-xi.vercel.app/` as a redirect. Add `http://localhost:3000/` for local testing only if needed.
+2. Under **Authentication → Providers**, enable Email and configure delivery for intended recipients. Use the free project’s email delivery limits or existing authorized SMTP. Copy the project URL and the **publishable** API key from the project’s API Keys page. [Supabase redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls) · [Password and email setup](https://supabase.com/docs/guides/auth/passwords)
+3. Set Render’s `SUPABASE_AUTH_PUBLISHABLE_KEY`. The API checks project identity using `SUPABASE_URL` and the Auth user endpoint. Set Vercel’s `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` to the same project. Keep the Storage service-role key server-side. Redeploy the API and then the web app. Without these Auth settings the app serves its guest workflows.
+4. For Google, enable Google in Supabase and configure that project’s callback in an existing Google OAuth client. Set `NEXT_PUBLIC_SUPABASE_GOOGLE=true` in Vercel only when the provider is ready. Verify Google login, email confirmation, password recovery and sign-out using a permitted test account. [Google Auth setup](https://supabase.com/docs/guides/auth/social-login/auth-google)
+5. To claim data, open **Account** from the tab that still holds the guest workspace, sign in, then select **Save this guest workspace to my account**. This attaches the existing workspace in place and revokes its guest token. A replay by the account that already owns the workspace is safe.
+
+Migrations 9–11 add only app-owned authorization, invitation and business tables. Postgres RLS denies direct Data API access. The FastAPI server checks ownership, group membership and business roles before accessing app data.

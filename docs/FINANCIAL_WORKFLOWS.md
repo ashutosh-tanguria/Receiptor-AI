@@ -27,3 +27,16 @@ Telegram accepts private-chat JPG, PNG and PDF submissions after one-time web pa
 The web share target receives one supported file in a compatible browser and passes it to the app for confirmation. It keeps the file temporarily in memory and may lose it if the browser restarts its worker. Use the file picker for unsupported platforms. The offline shell caches a public reconnect page and uses online APIs for OCR, authentication, previews and reports.
 
 Free-tier Gemini, Groq and OpenRouter account limits vary. The service enforces local per-workspace and global call limits and uses source-backed OCR when configured routes fail. Keep sensitive material out of demo uploads. [Provider and bot setup](../OWNER_SETUP.md)
+
+
+## Accounts and group access
+
+Save a guest workspace from **Account** in its original browser tab. The workspace keeps its receipt IDs, splits, history and Telegram binding. In **Shared expenses → Group access**, group owners can invite a named participant using a 24-hour, one-use link, revoke an unused link or remove membership. Members retain their personal workspaces and can allocate their own verified receipts, see group balances and propose contributions or settlements for owner confirmation. Group views share allocation values. Original documents remain privately scoped to their owners.
+
+## Business claims
+
+Open **Business** from an account workspace. The business administrator assigns employee, manager or finance roles using a colleague’s Receiptor account ID. Set category limits, restricted categories, a receipt policy and an optional finance threshold in the business currency. An employee saves a claim against one existing receipt and submits it after financial verification. A manager records a decision and explains any policy exception. Finance reviews above the configured threshold and can record reimbursement after approval. Submitted claims share only their chosen supporting document with the authorized business reviewers. Claim and reimbursement events do not change merchant spending.
+
+## Accounting export
+
+In **Reports → Accounting export**, select dates, currency and refund handling. Preview the eligible ledger rows and resolve any missing historical FX before downloading. The generic CSV retains original amounts, known tax, blank unknown tax, references and the ledger fingerprint. Zoho Books exports use manual expense-field mapping and positive expenses. QuickBooks uses the three-column bank-upload layout, with negative expenses and positive refunds. TallyPrime XML uses balanced journal vouchers and pre-existing ledgers in the same base currency. Target files are locally generated and structurally checked. Imports into the named products remain unverified. [Zoho Books](https://www.zoho.com/in/books/help/expense/basic-functions.html#import-expenses) · [QuickBooks](https://quickbooks.intuit.com/learn-support/en-global/help-article/bank-transactions/format-csv-files-excel-bank-transactions-quickbooks/L4BjLWckq_ROW_en) · [TallyPrime](https://help.tallysolutions.com/sample-xml/)
