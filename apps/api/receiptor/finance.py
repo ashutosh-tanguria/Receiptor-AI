@@ -1,14 +1,20 @@
+import re
+from collections import defaultdict
 from decimal import ROUND_HALF_UP, Decimal
 
 from .evidence import (
     ITEM,
+    LABELS,
+    TAX_LABEL,
     critical_candidates,
     good_line,
+    match_fields,
     parse_amount,
     same,
     simplify,
+    source_money_currency,
     source_payment_kind,
-    tax_components,
+    tax_entries,
 )
 from .schema import CORE, MONEY, Extraction, exponent, number
 
@@ -24,13 +30,158 @@ def rounded(amount: Decimal, code: str) -> str:
     return format(amount.quantize(units(code), rounding=ROUND_HALF_UP), "f")
 
 
+TAX_SCHEMA = 1
+GST_TYPES = {"cgst", "sgst", "utgst", "igst"}
+VALID_GST_GROUPS = (set(), {"cgst", "sgst"}, {"cgst", "utgst"}, {"igst"})
+ADJUSTMENTS = ("tip", "service_charge", "shipping", "rounding")
+
+
+def tax_summary(fields: dict, metadata: dict, minor: Decimal | None) -> dict:
+    printed_field = fields.get("tax", {})
+    printed = number(printed_field.get("value"))
+    components = metadata.get("tax_components", [])
+    accepted = [part for part in components if part.get("status", "supported") in ("supported", "confirmed")]
+    known = list(
+        {
+            (part["label"], number(part.get("rate")), number(part["amount"])): part for part in accepted
+        }.values()
+    )
+    groups = defaultdict(set)
+    for part in known:
+        groups[part["label"], number(part.get("rate"))].add(number(part["amount"]))
+    gst = {part["label"] for part in components} & GST_TYPES
+    invalid_amount = any(
+        amount is None or (minor and amount % minor) for group in groups.values() for amount in group
+    )
+    conflicting_keys = {key for key, amounts in groups.items() if len(amounts) > 1}
+    labels_conflict = bool(conflicting_keys)
+    total = number(fields.get("total", {}).get("value"))
+    too_large = (
+        metadata.get("tax_inclusion") == "inclusive"
+        and total is not None
+        and (
+            printed is not None
+            and abs(printed) > abs(total)
+            or any(
+                abs(amount) > abs(total)
+                for group in groups.values()
+                for amount in group
+                if amount is not None
+            )
+        )
+    )
+    incomplete = gst not in VALID_GST_GROUPS or len(accepted) != len(components)
+    parts_conflict = invalid_amount or labels_conflict
+    disputed_source = any(part.get("status") == "conflict" for part in components)
+    can_sum = bool(known) and not incomplete and not parts_conflict
+    derived = sum((number(part["amount"]) for part in known), Decimal(0)) if can_sum else None
+    gst_only = (
+        sum((number(part["amount"]) for part in known if part["label"] in (GST_TYPES | {"gst"})), Decimal(0))
+        if can_sum
+        else None
+    )
+    aggregate_type = metadata.get("printed_tax_type")
+    scope = metadata.get("printed_tax_scope", "all")
+    scoped_subtotal = (
+        printed is not None
+        and scope == "gst"
+        and any(part["label"] not in GST_TYPES | {"gst"} for part in components)
+    )
+    comparison = gst_only if scoped_subtotal else derived
+    mismatch = printed is not None and derived is not None and printed not in (derived, comparison)
+    conflict = (
+        parts_conflict
+        or mismatch
+        or disputed_source
+        or too_large
+        or printed_field.get("status") == "conflict"
+    )
+    if conflict:
+        status = "conflict"
+    elif incomplete:
+        status = "partial"
+    elif printed is not None or derived is not None:
+        status = (
+            "confirmed"
+            if printed_field.get("status") == "confirmed"
+            or any(part.get("status") == "confirmed" for part in known)
+            else "supported"
+        )
+    else:
+        status = "unknown"
+    # A single VAT/GST/sales-tax row can describe the tax type and the printed amount.
+    # After a correction, retain the original amount in history and use the reviewed component.
+    same_claim = (
+        len(known) == 1
+        and known[0].get("also_component")
+        and (
+            known[0].get("evidence_ref") == printed_field.get("evidence_ref")
+            or known[0].get("original_evidence_ref") == printed_field.get("evidence_ref")
+        )
+    )
+    if same_claim and not parts_conflict and known[0].get("status") == "confirmed":
+        mismatch = False
+        status = "confirmed"
+    effective = None
+    if status == "partial" and printed is not None and not scoped_subtotal:
+        effective = printed
+    elif status in ("supported", "confirmed"):
+        effective = (
+            derived
+            if scoped_subtotal or same_claim and status == "confirmed"
+            else (printed if printed is not None else derived)
+        )
+
+    def display(amount):
+        return format(amount, "f") if amount is not None else None
+
+    # A type-only view of one standalone row is not a second, independently derived total.
+    reported_derived = derived if not same_claim else None
+    return {
+        "status": status,
+        "printed": metadata.get("printed_tax_claim", display(printed)),
+        "reviewed": display(printed) if printed_field.get("status") == "confirmed" else None,
+        "printed_type": aggregate_type,
+        "printed_scope": scope,
+        "derived": display(reported_derived),
+        "effective": display(effective),
+        "components": [
+            {
+                **part,
+                "status": "conflict",
+                "confidence": "low",
+            }
+            if (part["label"], number(part.get("rate"))) in conflicting_keys
+            or (too_large and (amount := number(part.get("amount"))) is not None and abs(amount) > abs(total))
+            else part
+            for part in components
+        ],
+        "mismatch": mismatch,
+        "conflicting_components": parts_conflict,
+    }
+
+
 def finance(fields: dict, metadata: dict) -> dict:
     amounts = {field: number(fields.get(field, {}).get("value")) for field in MONEY}
-    total, tax, subtotal = (amounts[key] for key in ("total", "tax", "subtotal"))
+    total, subtotal = (amounts[key] for key in ("total", "subtotal"))
     currency = fields.get("currency", {}).get("value")
     minor = units(currency) if currency else None
+    tax = tax_summary(fields, metadata, minor)
     flags = []
-    result = {"arithmetic": "unavailable", "expected": None, "flags": flags}
+    result = {
+        "arithmetic": "unavailable",
+        "expected": None,
+        "flags": flags,
+        "tax_summary": tax,
+        "equation": [],
+        "tax_treatment": metadata.get("tax_inclusion", "unknown"),
+        "tax_treatment_source": "printed"
+        if metadata.get("tax_inclusion") in ("inclusive", "exclusive")
+        else None,
+    }
+    if tax["mismatch"] or tax["conflicting_components"]:
+        flags.append("TAX_COMPONENT_MISMATCH")
+        result["arithmetic"] = "fail"
     for key in CORE:
         field = fields.get(key, {})
         if field.get("status") == "conflict":
@@ -58,7 +209,7 @@ def finance(fields: dict, metadata: dict) -> dict:
         if qty is not None and price is not None and amount is not None and abs(qty * price - amount) > minor:
             flags.append("LINE_ITEM_MISMATCH")
             break
-    if not metadata.get("breakdown_complete") or metadata["document_kind"] == "refund":
+    if not complete_breakdown(fields, metadata) or metadata["document_kind"] == "refund":
         return result
     if subtotal is None and items and metadata["line_basis"] in ("net", "gross"):
         line_amounts = [number(item["amount"]) for item in items]
@@ -66,19 +217,38 @@ def finance(fields: dict, metadata: dict) -> dict:
             subtotal = sum(line_amounts, Decimal(0))
     if subtotal is None:
         return result
-    components = metadata.get("tax_components", [])
-    labels = {item["label"] for item in components}
-    if labels in ({"cgst", "sgst"}, {"cgst", "utgst"}, {"igst"}):
-        component_total = sum((number(item["amount"]) for item in components), Decimal(0))
-        if tax is None:
-            tax = component_total
-        elif abs(tax - component_total) > minor:
-            flags.append("TAX_COMPONENT_MISMATCH")
-    if (tax is None and metadata["tax_inclusion"] != "inclusive") or (
-        tax not in (None, 0) and metadata["tax_inclusion"] == "unknown"
-    ):
+    effective_tax = number(tax["effective"])
+    treatment = result["tax_treatment"]
+    if tax["mismatch"] or tax["conflicting_components"]:
         return result
-    if amounts["discount"] and metadata["discount_application"] == "unknown":
+    discount = discount_application(fields, metadata)
+    if amounts["discount"] and discount == "unknown":
+        return result
+    adjustments = {
+        key: amounts[key]
+        for key in ADJUSTMENTS
+        if amounts[key] is not None
+        and not re.search(
+            r"\b(?:included|already applied)\b", simplify(fields.get(key, {}).get("quote") or "")
+        )
+    }
+    if discount == "subtract" and amounts["discount"] is not None:
+        adjustments = {"discount": -abs(amounts["discount"]), **adjustments}
+    net = subtotal + sum(adjustments.values(), Decimal(0))
+    if treatment == "unknown" and effective_tax:
+        inclusive_difference = abs(net - total)
+        exclusive_difference = abs(net + effective_tax - total)
+        tolerance = 0 if 0 in (inclusive_difference, exclusive_difference) else minor
+        inclusive_matches = inclusive_difference <= tolerance
+        exclusive_matches = exclusive_difference <= tolerance
+        if inclusive_matches != exclusive_matches:
+            treatment = "inclusive" if inclusive_matches else "exclusive"
+            result.update(tax_treatment=treatment, tax_treatment_source="arithmetic")
+        else:
+            return result
+    basis = metadata.get("subtotal_basis", "unknown")
+    add_tax = basis == "net" or basis == "unknown" and treatment == "exclusive"
+    if effective_tax is None and (add_tax or treatment != "inclusive" and basis != "gross"):
         return result
     if (
         items
@@ -87,32 +257,51 @@ def finance(fields: dict, metadata: dict) -> dict:
         and abs(sum((number(item["amount"]) for item in items), Decimal(0)) - subtotal) > minor
     ):
         flags.append("LINE_SUM_MISMATCH")
-    expected = subtotal
-    if tax is not None and metadata["tax_inclusion"] == "exclusive":
-        expected += tax
-    if metadata["discount_application"] == "subtract" and amounts["discount"] is not None:
-        expected -= abs(amounts["discount"])
-    expected += sum(
-        (
-            amounts[key]
-            for key in ("tip", "service_charge", "shipping", "rounding")
-            if amounts[key] is not None
-        ),
-        Decimal(0),
-    )
-    mismatch = abs(expected - total) > minor
-    if mismatch:
+    terms = {"subtotal": subtotal, **adjustments}
+    if add_tax and effective_tax is not None:
+        terms["tax"] = effective_tax
+    expected = sum(terms.values(), Decimal(0))
+    if abs(expected - total) > minor:
         flags.append("TOTAL_MISMATCH")
     result.update(
-        arithmetic="fail" if mismatch or any("MISMATCH" in flag for flag in flags) else "pass",
+        arithmetic="fail" if any("MISMATCH" in flag for flag in flags) else "pass",
         expected=rounded(expected, currency),
+        equation=[{"key": key, "amount": rounded(amount, currency)} for key, amount in terms.items()],
     )
     return result
 
 
+def discount_application(fields: dict, metadata: dict) -> str:
+    field = fields.get("discount", {})
+    quote = simplify(field.get("quote") or "")
+    subtotal = simplify(fields.get("subtotal", {}).get("quote") or "")
+    if re.search(r"\b(?:included|already applied|after discount)\b", quote) or re.search(
+        r"\b(?:after discount|discount included|net of discount)\b", subtotal
+    ):
+        return "already_applied"
+    if field.get("status") in ("supported", "confirmed") and field.get("value") is not None:
+        return "subtract"
+    return metadata.get("discount_application", "unknown")
+
+
+def source_treatment(good: list[dict]) -> str:
+    values = set()
+    for line in good:
+        text = simplify(line["text"])
+        if "税込" in text:
+            values.add("inclusive")
+        if re.search(r"\b(?:tax|taxes|gst|vat|tva|iva|cgst|sgst|igst|utgst)\b", text):
+            if re.search(r"\b(?:inclusive|included|includes|including|incl\.?|incluse|comprise)\b", text):
+                values.add("inclusive")
+            if re.search(r"\b(?:exclusive|excluded|excluding|excl\.?|before tax)\b", text):
+                values.add("exclusive")
+    if any(re.search(r"^total ttc\b", simplify(line["text"])) for line in good):
+        values.add("inclusive")
+    return next(iter(values)) if len(values) == 1 else "unknown"
+
+
 def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -> dict:
     good = [line for line in lines if good_line(line)]
-    text = " ".join(simplify(line["text"]) for line in good)
     refund = any(simplify(line["text"]).startswith(("refund total", "credit note")) for line in good)
     # Conflicting source document type remains out of spend even if the model claims receipt.
     kind = source_payment_kind(good) or extracted.document_kind
@@ -125,28 +314,88 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
         and len({simplify(value) for value, _ in invoices}) > 1
     ):
         kind = "multiple"
-    components = tax_components(good)
-    tax_line = (
-        simplify(fields["tax"].get("quote") or "")
-        + " "
-        + " ".join(simplify(item["line"]["text"]) for item in components)
-    )
-    if "sous-total ht" in text and "total ttc" in text or "exclusive" in tax_line:
+    inclusion = source_treatment(good)
+    subtotal_quote = simplify(fields["subtotal"].get("quote") or "")
+    basis = "unknown"
+    if re.search(
+        r"^sous[ -]?total ht\b|^net amount\b|^taxable (?:value|amount)\b|\b(?:before|excl\.?) (?:tax|vat|gst)\b",
+        subtotal_quote,
+    ):
+        basis = "net"
+    elif re.search(r"\b(?:after|incl\.?) (?:tax|vat|gst)\b", subtotal_quote) or any(
+        re.match(r"^no additional charges[.!]?$", simplify(line["text"])) for line in good
+    ):
+        basis = "gross"
+    if inclusion == "unknown" and basis == "net":
         inclusion = "exclusive"
-    elif "inclusive" in tax_line or "税込" in text:
-        inclusion = "inclusive"
-    else:
-        inclusion = "unknown"
-    discount_quote = simplify(fields["discount"].get("quote") or "")
-    discount = (
-        "already_applied"
-        if "included" in discount_quote
-        else (
-            "subtract"
-            if fields["discount"]["status"] == "supported" and fields["discount"]["value"].startswith("-")
-            else "unknown"
-        )
+    tax_parts = tax_entries(lines, source_money_currency(good))
+    printed = next(
+        (
+            entry
+            for entry in tax_parts
+            if entry["aggregate"] and entry["line"]["id"] == fields["tax"].get("evidence_ref")
+        ),
+        None,
     )
+    gst_subtotal = (
+        printed
+        and printed["label"] == "gst"
+        and not re.search(r"\bcess\b", simplify(printed["line"]["text"]))
+    )
+    gst_with_other_levies = (
+        gst_subtotal
+        and not any(entry["label"] in GST_TYPES for entry in tax_parts)
+        and any(not entry["aggregate"] and entry["label"] != "gst" for entry in tax_parts)
+    )
+    components = []
+    for entry in tax_parts:
+        include = (
+            not entry["aggregate"]
+            or entry.get("also_component")
+            or (gst_with_other_levies and entry is printed)
+        )
+        if not include or len(components) >= 20:
+            continue
+        line = entry["line"]
+        status = entry["status"]
+        alternatives = []
+        if status == "supported":
+            source_label = TAX_LABEL.match(simplify(line["text"]))
+            for proposal in extracted.tax_components:
+                quoted_label = TAX_LABEL.match(simplify(proposal.amount.quote))
+                proposed_amount = number(proposal.amount.value)
+                if (
+                    quoted_label
+                    and source_label["label"] == quoted_label["label"]
+                    and proposal.amount.page == line["page"]
+                    and number(proposal.rate) == number(entry["rate"])
+                    and proposed_amount is not None
+                    and proposed_amount != number(entry["amount"])
+                    and sum(
+                        part["label"] == entry["label"] and part["rate"] == entry["rate"]
+                        for part in tax_parts
+                    )
+                    == 1
+                ):
+                    status = "conflict"
+                    alternatives.append(format(proposed_amount, "f"))
+        components.append(
+            {
+                "id": line["id"],
+                "label": entry["label"],
+                "rate": entry["rate"],
+                "amount": entry["amount"],
+                "status": status,
+                "alternatives": list(dict.fromkeys(alternatives)),
+                "confidence": {"supported": "high", "weak": "medium", "conflict": "low"}.get(
+                    status, "unknown"
+                ),
+                "evidence_ref": line["id"],
+                "page": line["page"],
+                "quote": line["text"],
+                "also_component": entry.get("also_component", False),
+            }
+        )
     items = []
     for item in extracted.line_items:
         amount = number(item.amount)
@@ -157,8 +406,8 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
             parsed = ITEM.fullmatch(line["text"].strip())
             if not parsed or line["page"] != item.page or simplify(item.quote) != simplify(line["text"]):
                 continue
-            description, qty, unit_price, printed = parsed.groups()
-            printed_value = parse_amount(printed)
+            description, qty, unit_price, line_total = parsed.groups()
+            printed_value = parse_amount(line_total)
             if printed_value is not None and same("total", item.amount, printed_value):
                 items.append(
                     {
@@ -170,27 +419,66 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
                     }
                 )
                 break
-    uncertain_components = any(
-        fields[key]["status"] not in ("missing", "supported", "confirmed")
-        for key in ("tax", "subtotal", "discount", "tip", "shipping", "service_charge", "rounding")
-    )
-    printed_subtotal_and_tax = (
-        fields["subtotal"]["status"] == "supported"
-        and fields["tax"]["status"] == "supported"
-        and (inclusion != "unknown" or number(fields["tax"]["value"]) == 0)
-    )
     return {
+        "tax_schema": TAX_SCHEMA,
         "document_kind": kind,
         "total_kind": "total" if fields["total"]["status"] == "supported" else extracted.total_kind,
         "refund_evidence": refund,
         "tax_inclusion": inclusion,
-        "discount_application": discount,
-        "line_basis": "gross" if inclusion == "inclusive" and items else "unknown",
-        "breakdown_complete": (extracted.breakdown_complete or printed_subtotal_and_tax)
-        and not uncertain_components,
-        "line_items": items,
-        "tax_components": [
-            {"label": item["label"], "amount": item["amount"], "evidence_ref": item["line"]["id"]}
-            for item in components
+        "subtotal_basis": basis,
+        "discount_application": discount_application(fields, {}),
+        "line_basis": "gross" if inclusion == "inclusive" and items and basis != "net" else "unknown",
+        "breakdown_complete": extracted.breakdown_complete,
+        "unreadable_adjustments": [
+            key
+            for key in ("discount", *ADJUSTMENTS)
+            if fields[key]["value"] is None
+            and any(
+                re.search(
+                    LABELS[key]
+                    + r"[\s:=-]*(?:inr|eur|usd|₹|€|\$)?[\s:=-]*(?:[?—–]+|illegible|unreadable)\s*$",
+                    simplify(line["text"]),
+                )
+                for line in good
+            )
         ],
+        "line_items": items,
+        "tax_components": components,
+        "printed_tax_type": printed["label"] if printed else None,
+        "printed_tax_scope": "gst" if gst_subtotal else "all",
+        "printed_tax_claim": printed["amount"] if printed else None,
     }
+
+
+def complete_breakdown(fields: dict, metadata: dict) -> bool:
+    if any(
+        fields.get(key, {}).get("status") != "confirmed" for key in metadata.get("unreadable_adjustments", [])
+    ):
+        return False
+    if not all(
+        fields.get(key, {}).get("status", "missing") in ("missing", "supported", "confirmed")
+        for key in ("subtotal", "discount", *ADJUSTMENTS)
+    ):
+        return False
+    return bool(
+        metadata.get("breakdown_complete")
+        or fields.get("subtotal", {}).get("status") in ("supported", "confirmed")
+    )
+
+
+def financial_view(fields: dict, saved: dict, evidence: list[dict]) -> tuple[dict, dict]:
+    if not saved.get("extraction") or saved.get("metadata", {}).get("tax_schema") == TAX_SCHEMA:
+        return fields, saved
+    extraction = Extraction.model_validate(saved["extraction"])
+    updated_fields = dict(fields)
+    source_fields = match_fields(extraction, evidence, saved.get("source", "ocr"))
+    for key in ("tax", "subtotal", "discount", *ADJUSTMENTS):
+        if updated_fields.get(key, {}).get("source_kind") != "human":
+            updated_fields[key] = {
+                **source_fields[key],
+                "revision": updated_fields.get(key, {}).get("revision", 0),
+            }
+    metadata = supported_metadata(extraction, {**updated_fields, "tax": source_fields["tax"]}, evidence)
+    if updated_fields.get("total", {}).get("status") == "confirmed" and metadata["total_kind"] == "unknown":
+        metadata["total_kind"] = "total"
+    return updated_fields, {**saved, **finance(updated_fields, metadata), "metadata": metadata}

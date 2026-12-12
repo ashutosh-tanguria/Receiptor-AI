@@ -325,3 +325,121 @@ def test_historical_retry_is_bounded_and_survives_database_restart(harness, monk
             session.get(FXAttempt, cache_key).next_at = 0
         assert fx.resolve_fx(reopened, *pair, 7) is None
     assert calls == [requested] * 3
+
+
+def test_tax_correction_refunds_filters_and_reporting_share_snapshot(harness, monkeypatch):
+    from PIL import Image, ImageDraw, ImageFont
+
+    from receiptor.db import FXRow
+
+    client, service = harness
+    workspace, access = new(client, reporting_currency="USD")
+    api = f"/api/workspaces/{workspace}"
+    fx_requests = []
+
+    def historical_rate(url, **kwargs):
+        import httpx
+
+        assert url.endswith("/INR/USD")
+        requested = kwargs["params"]["date"]
+        fx_requests.append(requested)
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+            json={"base": "INR", "quote": "USD", "date": "2026-12-04", "rate": "0.012345"},
+        )
+
+    monkeypatch.setattr(fx.httpx, "get", historical_rate)
+
+    def png(*lines):
+        image = Image.new("RGB", (1000, 620), "white")
+        draw = ImageDraw.Draw(image)
+        font = ImageFont.load_default(size=40)
+        for index, line in enumerate(lines):
+            draw.text((45, 38 + index * 66), line, fill="black", font=font)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    cafe = png(
+        "Pine Cafe",
+        "Date: 2026-12-05",
+        "Subtotal: INR 1000.00",
+        "CGST 9% INR 90.00",
+        "SGST 9% INR 90.00",
+        "Grand total INR 1180.00",
+        "Tax exclusive",
+    )
+    refund = png(
+        "Pine Cafe", "Credit Note 5204", "Date: 2026-12-04", "Grand total INR -180.00", "GST 18% 20.00"
+    )
+    response = upload(
+        client,
+        workspace,
+        access,
+        ("purchase.png", cafe, "image/png"),
+        ("refund.png", refund, "image/png"),
+        ("duplicate.png", cafe, "image/png"),
+    )
+    assert response.status_code == 202
+    for _ in range(3):
+        process_next(service)
+    # Exercise the same bounded historical FX catch-up used by the background worker.
+    service.catch_up_fx()
+    assert set(fx_requests) == {"2026-12-04", "2026-12-05"}
+
+    raw = client.get(api + "/analytics", headers=access).json()
+    assert raw["counts"]["excluded"] == 1 and raw["counts"]["verified"] == 2
+    assert raw["totals"] == {"verified": "12.35", "provisional": "0.00", "refunds": "-2.22"}
+    assert raw["dashboard"]["categories"][0]["amount"] == "14.57"
+    assert raw["dashboard"]["tax"]["known"]["amount"] == "1.97"
+    before = raw["fingerprint"]
+
+    receipt = f"/api/receipts/{response.json()['files'][0]['receipt_id']}"
+    detail = client.get(receipt, headers=access).json()
+    tax = detail["result"]["tax_summary"]
+    component = tax["components"][0]
+    patch = {
+        "revision": detail["revision"],
+        "changes": {"total": "1190.00"},
+        "tax_components": {component["id"]: {"amount": "100.00", "rate": "10"}},
+    }
+    assert client.patch(receipt, headers=access, json=patch).status_code == 200
+    assert client.patch(receipt, headers=access, json=patch).status_code == 409
+    detail = client.get(receipt, headers=access).json()
+    tax = detail["result"]["tax_summary"]
+    assert (tax["derived"], tax["status"], detail["result"]["arithmetic"]) == ("190.00", "confirmed", "pass")
+    assert tax["components"][0]["evidence_ref"] is None
+    assert tax["components"][0]["original_evidence_ref"] == component["evidence_ref"]
+    change = detail["audit"][-1]["data"][f"tax_component:{component['id']}"]
+    assert change["before"]["amount"] == "90.00" and change["after"]["amount"] == "100.00"
+
+    settings = client.get(api, headers=access).json()
+    preference = {key: settings[key] for key in ("revision", "name", "reporting_currency", "demo")}
+    assert (
+        client.patch(api, headers=access, json={**preference, "period_start": "2026-12-05"}).status_code
+        == 200
+    )
+    raw = client.get(api + "/analytics", headers=access).json()
+    assert raw["fingerprint"] != before
+    assert raw["counts"]["outside_period"] == 1
+    assert raw["totals"]["verified"] == raw["dashboard"]["categories"][0]["amount"] == "14.69"
+    assert raw["dashboard"]["tax"]["known"]["amount"] == "2.35"
+    assert raw["dashboard"]["tax"]["covered"] == raw["dashboard"]["tax"]["eligible"] == 1
+    csv_rows = list(csv.DictReader(io.StringIO(client.get(api + "/export", headers=access).text)))
+    assert {row["fingerprint"] for row in csv_rows} == {raw["fingerprint"]}
+    assert sum(
+        Decimal(row["verified_contribution"]) for row in csv_rows if row["verified_contribution"]
+    ) == Decimal("14.69")
+    assert sum(
+        Decimal(row["verified_tax_contribution"]) for row in csv_rows if row["verified_tax_contribution"]
+    ) == Decimal("2.35")
+    assert sum(map(Decimal, json.loads(csv_rows[0]["verified_tax_breakdown"]).values())) == Decimal("2.35")
+
+    with service.db.session(write=True) as session:
+        from sqlalchemy import delete
+
+        session.execute(delete(FXRow))
+    pending = client.get(api + "/analytics", headers=access).json()
+    assert pending["counts"]["fx_pending"] == 1 and pending["totals"]["verified"] == "0.00"
+    assert pending["dashboard"]["tax"]["known"] is None

@@ -12,19 +12,18 @@ AMOUNT = re.compile(
 LABELS = {
     "total": r"^(?:(?:grand|invoice|refund|order|receipt|receipt\s+grand|amount)\s+total|"
     r"total(?:\s+(?:ttc|general|général))?)(?=\s|[:=₹€£$]|$)|^税込\s*合計|^合計|^कुल",
-    "subtotal": r"^(?:sub[ -]?total|sous[ -]?total)(?=\s|:|$)",
-    "tax": r"^(?:(?:total\s+)?(?:tax|gst|vat|tva|sales tax)|iva)(?=\s|:|$)",
-    "discount": r"^(?:discount|remise)(?=\s|:|$)",
+    "subtotal": r"^(?:sub[ -]?total|sous[ -]?total|net amount|taxable (?:value|amount))(?=\s|[:=]|$)",
+    "discount": r"^(?:discount(?: amount)?|remise)(?=\s|:|$)",
     "tip": r"^(?:tip|gratuity)(?=\s|:|$)",
     "service_charge": r"^service\s+(?:charge|fee)(?=\s|:|$)",
-    "shipping": r"^(?:shipping|delivery fee)(?=\s|:|$)",
-    "rounding": r"^(?:round(?:ing)?(?: adjustment| off)?)(?=\s|:|$)",
+    "shipping": r"^(?:shipping|delivery (?:fee|charge)|handling fee)(?=\s|:|$)",
+    "rounding": r"^(?:round(?:ing)?(?: adjustment|[ -]off)?)(?=\s|:|$)",
 }
 DATE_LABEL = r"^(?:date(?:\s+(?:of purchase|d'achat))?|invoice date|日\s*付|तारीख)(?=\s|:|\d|$)"
 INVOICE = (
     r"^(?:invoice(?:\s+(?:number|no\.?|#))?|facture|credit note|領\s*収\s*書)\s*[:#]?\s*([\w-]*\d[\w-]*)"
 )
-MONEY_FIELDS = tuple(LABELS)
+MONEY_FIELDS = (*LABELS, "tax")
 RISKY_TOTAL = r"\b(?:savings|discount|paid|balance|due|cashback|vat|gst|tax|before|change|items|quantity)\b"
 SYMBOLS = {"₹": "INR", "€": "EUR", "£": "GBP"}
 CATEGORY_HINTS = {
@@ -45,7 +44,7 @@ def simplify(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
-def parse_amount(token: str) -> str | None:
+def parse_amount(token: str, currency: str | None = None) -> str | None:
     value = re.sub(r"\s", "", token.replace("−", "-"))
     if "," in value and "." in value:
         separator = "," if value.rfind(",") > value.rfind(".") else "."
@@ -57,7 +56,7 @@ def parse_amount(token: str) -> str | None:
             if not all(len(part) == 3 for part in parts[1:]):
                 return None
             value = "".join(parts)
-        elif len(parts[-1]) == 3:
+        elif len(parts[-1]) == 3 and exponent(currency) != 3:
             # An unlabeled single thousands/decimal separator can represent either value.
             return None
         else:
@@ -119,19 +118,26 @@ def source_date(text: str) -> str | None:
 
 def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
     found = defaultdict(list)
+    currency = source_money_currency(lines)
     for line in lines:
         text = simplify(line["text"])
         if not text:
             continue
         for field, label in LABELS.items():
             start = re.search(label, text)
-            if not start or field == "total" and re.search(RISKY_TOTAL, text[start.end() :]):
+            if not start:
                 continue
             residual = text[start.end() :]
+            if field == "total":
+                residual = re.sub(
+                    r"\(?\b(?:incl\.?|including|excl\.?|excluding)\s+(?:tax|vat|gst)\b\)?", " ", residual
+                )
+                if re.search(RISKY_TOTAL, residual):
+                    continue
             # Percentages identify tax rates, not tax amounts.
             residual = re.sub(r"\(?\s*\d+(?:[.,]\d+)?\s*%\s*\)?", " ", residual)
             tokens = AMOUNT.findall(residual)
-            if len(tokens) == 1 and (value := parse_amount(tokens[0])) is not None:
+            if len(tokens) == 1 and (value := parse_amount(tokens[0], currency)) is not None:
                 found[field].append((value, line))
         if re.search(DATE_LABEL, text) and (parsed_date := source_date(text)):
             found["date"].append((parsed_date, line))
@@ -149,6 +155,12 @@ def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
         invoice = re.search(INVOICE, line["text"], re.IGNORECASE)
         if invoice:
             found["invoice_number"].append((invoice[1], line))
+    entries = tax_entries(lines, currency)
+    aggregates = [entry for entry in entries if entry["aggregate"] and entry["status"] == "supported"]
+    general = [entry for entry in aggregates if entry["label"] == "tax"]
+    found["tax"] = [(entry["amount"], entry["line"]) for entry in general or aggregates]
+    if not found["tax"]:
+        del found["tax"]
     return found
 
 
@@ -177,6 +189,8 @@ def context_quote(quote: str, line: str) -> bool:
 
 
 def same(name: str, first: str, second: str) -> bool:
+    if name == "discount":
+        return abs(Decimal(first)) == abs(Decimal(second))
     if name in MONEY_FIELDS:
         return Decimal(first) == Decimal(second)
     return (
@@ -208,9 +222,17 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
     fields = {}
     for name in FIELDS:
         field = getattr(extraction, name)
-        if field is None and name in MONEY_FIELDS and name != "total":
+        if name in MONEY_FIELDS and name != "total":
             readings = [(value, line) for value, line in candidates.get(name, []) if good_line(line)]
-            if readings and all(same(name, readings[0][0], value) for value, _ in readings):
+            if (
+                readings
+                and all(same(name, readings[0][0], value) for value, _ in readings)
+                and (
+                    field is None
+                    or normalize(name, field.value) is None
+                    or same(name, readings[0][0], field.value)
+                )
+            ):
                 printed, line = readings[0]
                 field = Claim(value=printed, raw_text=printed, quote=line["text"][:300], page=line["page"])
         value = normalize(name, field.value) if field else None
@@ -280,17 +302,92 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
     return fields
 
 
-def tax_components(lines: list[dict]) -> list[dict]:
-    claims = defaultdict(dict)
+TAX_LABEL = re.compile(
+    r"^(?P<total>total\s+)?(?:(?:including|includes|incl\.?|of which)\s+)?"
+    r"(?P<label>cgst|sgst|igst|utgst|(?:gst\s+)?cess|gst|vat|tva|iva|sales[ -]tax|tax)\b"
+    r"(?!\s+(?:invoice|registration|identification|id|number|breakdown|code)\b)"
+)
+PERCENT = re.compile(r"(?<![\d.,])\d+(?:[.,]\d+)?\s*%")
+
+
+def source_money_currency(lines: list[dict]) -> str | None:
+    codes = {
+        word
+        for line in lines
+        if good_line(line)
+        and (
+            re.search(LABELS["total"], simplify(line["text"]))
+            or re.match(r"^(?:currency|devise)\b", simplify(line["text"]))
+        )
+        for word in re.findall(r"\b[A-Z]{3}\b", line["text"].upper())
+        if exponent(word) is not None and word != "ALL"
+    }
+    return next(iter(codes)) if len(codes) == 1 else None
+
+
+def tax_entries(lines: list[dict], currency: str | None = None) -> list[dict]:
+    entries = {}
     for line in lines:
-        match = re.match(r"^(cgst|sgst|igst|utgst)\b(.*)", simplify(line["text"]))
-        if not match or not good_line(line):
+        text = simplify(line["text"])
+        match = TAX_LABEL.match(text)
+        if not match:
             continue
-        residual = re.sub(r"\(?\s*\d+(?:[.,]\d+)?\s*%\s*\)?", " ", match[2])
-        amounts = AMOUNT.findall(residual)
-        if len(amounts) == 1 and (value := parse_amount(amounts[0])) is not None:
-            claims[match[1]][Decimal(value)] = {"label": match[1], "amount": value, "line": line}
-    return [next(iter(amounts.values())) for amounts in claims.values() if len(amounts) == 1]
+        label = match["label"].replace("-", " ")
+        label = {"tva": "vat", "iva": "vat", "gst cess": "cess"}.get(label, label)
+        residual = text[match.end() :]
+        rates = PERCENT.findall(residual)
+        rate = rates[0].rstrip(" %").replace(",", ".") if len(rates) == 1 else None
+        tokens = AMOUNT.findall(PERCENT.sub(" ", residual))
+        amount = parse_amount(tokens[0], currency) if len(tokens) == 1 and len(rates) <= 1 else None
+        # A statement about tax treatment, with no numeric field, is not a tax charge.
+        if (
+            amount is None
+            and not rates
+            and not tokens
+            and re.fullmatch(
+                r"[\s:()=-]*(?:inclusive|exclusive|included|excluded|applies|comprise dans le total|incluse dans le total)?[\s:()=-]*",
+                residual,
+            )
+            and not re.search(r"[:=]", residual)
+        ):
+            continue
+        status = (
+            "supported"
+            if amount is not None and good_line(line)
+            else "weak"
+            if amount is not None
+            else "missing"
+        )
+        key = (label, bool(match["total"]), Decimal(rate) if rate else None, number(amount))
+        previous = entries.get(key)
+        if previous is None or (good_line(line), line["kind"] == "ocr") > (
+            good_line(previous["line"]),
+            previous["line"]["kind"] == "ocr",
+        ):
+            entries[key] = {
+                "label": label,
+                "rate": rate,
+                "amount": amount,
+                "line": line,
+                "status": status,
+                "aggregate": bool(match["total"]) or label == "tax",
+            }
+    result = list(entries.values())
+    gst_parts = any(entry["label"] in {"cgst", "sgst", "igst", "utgst"} for entry in result)
+    labels = {entry["label"] for entry in result if not entry["aggregate"]}
+    for entry in result:
+        label = entry["label"]
+        if label == "gst" and gst_parts:
+            entry["aggregate"] = True
+        elif (
+            labels == {label}
+            and label in {"gst", "vat", "sales tax"}
+            and sum(part["label"] == label and not part["aggregate"] for part in result) == 1
+        ):
+            # A single named tax also serves as the printed total if no other tax is itemized.
+            entry["aggregate"] = True
+            entry["also_component"] = True
+    return result
 
 
 def local_extract(lines: list[dict]) -> Extraction:
@@ -335,7 +432,11 @@ def local_extract(lines: list[dict]) -> Extraction:
     )
     kind = source_payment_kind(lines) or ("refund" if refund else "receipt" if claims else "unknown")
     tax_lines = " ".join(simplify(line["text"]) for _, line in candidates.get("tax", []))
-    components = tax_components(lines)
+    components = [
+        entry
+        for entry in tax_entries(lines, source_money_currency(lines))
+        if entry["status"] == "supported" and (not entry["aggregate"] or entry.get("also_component"))
+    ]
     inclusive = ("inclusive" in tax_lines or "税込" in text) and "exclusive" not in tax_lines
     exclusive = ("sous-total ht" in text and "total ttc" in text) or "tax exclusive" in tax_lines
     tax_inclusion = "inclusive" if inclusive else "exclusive" if exclusive else "unknown"
@@ -372,6 +473,7 @@ def local_extract(lines: list[dict]) -> Extraction:
             "tax_components": [
                 {
                     "label": item["label"],
+                    "rate": item["rate"],
                     "amount": Claim(
                         value=item["amount"],
                         quote=item["line"]["text"][:300],

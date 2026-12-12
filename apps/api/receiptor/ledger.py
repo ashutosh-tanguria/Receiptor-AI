@@ -7,12 +7,13 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
+from .analytics import dashboard_data, reporting_tax
 from .db import Document, FXRow, Job, Receipt, Workspace
-from .finance import rounded
+from .finance import financial_view, rounded
 from .fx import convert, fx_key, identity
 from .schema import number
 
-POLICY = "receiptor-2"
+POLICY = "receiptor-3"
 TOTALS = (
     "verified",
     "provisional",
@@ -134,7 +135,8 @@ def make_snapshot(session, workspace: Workspace) -> dict:
         rate = (
             (identity(pair[0], pair[2]) if pair[0] == pair[1] else rates.get(fx_key(*pair))) if pair else None
         )
-        flags = receipt.result.get("flags", [])
+        fields, financial = financial_view(receipt.fields, receipt.result, receipt.evidence)
+        flags = financial.get("flags", [])
         out = bool(
             date_value
             and (
@@ -151,7 +153,7 @@ def make_snapshot(session, workspace: Workspace) -> dict:
         elif job.state in ("queued", "processing"):
             status = "processing"
         elif (
-            receipt.result.get("metadata", {}).get("document_kind") in ("payment", "history")
+            financial.get("metadata", {}).get("document_kind") in ("payment", "history")
             or "REFUND_DIRECTION_REVIEW" in flags
         ):
             status = "payment_held"
@@ -174,6 +176,8 @@ def make_snapshot(session, workspace: Workspace) -> dict:
         if status == "verified" and Decimal(converted) < 0:
             arithmetic_total["refunds"] += Decimal(converted)
         counts[status] += 1
+        tax = financial.get("tax_summary", {})
+        tax_amount, tax_parts = reporting_tax(tax, total, rate) if status == "verified" else (None, {})
         result.append(
             {
                 "id": receipt.id,
@@ -184,11 +188,17 @@ def make_snapshot(session, workspace: Workspace) -> dict:
                 "date": date_value,
                 "currency": value(receipt, "currency"),
                 "total": total,
-                "tax": value(receipt, "tax"),
+                "tax": tax.get("printed", fields.get("tax", {}).get("value")),
+                "reviewed_tax": tax.get("reviewed"),
+                "derived_tax": tax.get("derived"),
+                "tax_evidence": tax.get("status", "unknown"),
+                "tax_type": tax.get("printed_type"),
+                "converted_tax": tax_amount,
+                "converted_tax_parts": tax_parts,
                 "category": value(receipt, "category"),
                 "converted": converted,
                 "inclusion": status,
-                "arithmetic": receipt.result.get("arithmetic"),
+                "arithmetic": financial.get("arithmetic"),
                 "fx": rate,
                 "flags": flags,
                 "duplicates": candidate,
@@ -233,6 +243,9 @@ def snapshot_result(workspace: Workspace, rows: list[dict], counts: dict, arithm
                 r["inclusion"],
                 r["total"],
                 r["converted"],
+                r["tax"],
+                r["reviewed_tax"],
+                r["converted_tax_parts"],
                 r["fx"]["id"] if r["fx"] else None,
             ]
             for r in rows
@@ -264,6 +277,7 @@ def snapshot_result(workspace: Workspace, rows: list[dict], counts: dict, arithm
         "rows": rows,
         "counts": counts,
         "series": series,
+        "dashboard": dashboard_data(rows, workspace.currency, counts),
         "fingerprint": fingerprint,
         "totals": {key: rounded(amount, workspace.currency) for key, amount in arithmetic_total.items()},
     }
@@ -310,6 +324,11 @@ def render_csv(snapshot: dict) -> str:
             "fx_fetched_at",
             "fx_providers",
             "duplicate_sources",
+            "derived_tax",
+            "reviewed_tax",
+            "tax_evidence",
+            "verified_tax_contribution",
+            "verified_tax_breakdown",
         ]
     )
     for row in snapshot["rows"]:
@@ -347,6 +366,13 @@ def render_csv(snapshot: dict) -> str:
                     )
                 ),
                 "|".join(item["receipt_id"] for item in row.get("duplicates", [])),
+                row["derived_tax"],
+                row["reviewed_tax"],
+                row["tax_evidence"],
+                row["converted_tax"],
+                json.dumps(row["converted_tax_parts"], sort_keys=True)
+                if row["converted_tax_parts"]
+                else None,
             ]
         )
     return buffer.getvalue()

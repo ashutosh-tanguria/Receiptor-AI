@@ -44,6 +44,7 @@ class LineItem(StrictModel):
 
 class TaxComponent(StrictModel):
     label: str = Field(max_length=32)
+    rate: str | None = Field(None, max_length=16)
     amount: Claim
 
 
@@ -149,14 +150,29 @@ class WorkspaceUpdate(WorkspaceInput):
     revision: int = Field(ge=0)
 
 
+class TaxEdit(StrictModel):
+    amount: str | None
+    rate: str | None
+
+    @model_validator(mode="after")
+    def valid_values(self):
+        if self.amount is not None and number(self.amount) is None:
+            raise ValueError("Invalid component amount")
+        if self.rate is not None and ((rate := number(self.rate)) is None or not 0 <= rate <= 100):
+            raise ValueError("Invalid component rate")
+        return self
+
+
 class Correction(StrictModel):
     revision: int = Field(ge=0)
     changes: dict[str, str | None] = Field(default_factory=dict)
     confirmations: list[str] = Field(default_factory=list, max_length=len(FIELDS))
 
+    tax_components: dict[str, TaxEdit] = Field(default_factory=dict, max_length=20)
+
     @model_validator(mode="after")
     def valid_edits(self):
-        if not self.changes and not self.confirmations:
+        if not self.changes and not self.confirmations and not self.tax_components:
             raise ValueError("Select a field to edit or confirm")
         for key, value in self.changes.items():
             if (

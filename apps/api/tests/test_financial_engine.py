@@ -172,3 +172,157 @@ def test_planner_keeps_attributed_scope_grounded():
         ).start
         is None
     )
+
+
+def financial_fixture(lines, **claims):
+    sources = [
+        source(line, index)
+        for index, line in enumerate(
+            [
+                "Example Cafe",
+                "Date: 2026-12-05",
+                *lines,
+            ],
+            1,
+        )
+    ]
+    from receiptor.evidence import local_extract
+
+    extraction = local_extract(sources).model_copy(update=claims)
+    fields = match_fields(extraction, sources, "model" if claims else "ocr")
+    return fields, finance(fields, supported_metadata(extraction, fields, sources))
+
+
+@pytest.mark.parametrize(
+    ("rows", "kind", "derived", "expected"),
+    [
+        (["CGST 9%: INR 90.00", "SGST 9%: INR 90.00"], "exclusive", "180.00", "1180.00"),
+        (["IGST @ 18%: 180.00"], "exclusive", "180.00", "1180.00"),
+        (["CGST 9%: 90.00", "UTGST 9%: 90.00", "Cess 1%: 10.00"], "exclusive", "190.00", "1190.00"),
+        (["CGST included 90.00", "SGST included 90.00"], "inclusive", "180.00", "1000.00"),
+        (["VAT 10%: 100.00", "Sales tax 8%: 80.00"], "exclusive", "180.00", "1180.00"),
+        (["VAT 5%: 30.00", "VAT 20%: 150.00"], "exclusive", "180.00", "1180.00"),
+        (["GST 18% 180.00", "Cess 1% 10.00"], "exclusive", "190.00", "1190.00"),
+    ],
+)
+def test_source_backed_tax_and_subtotal_semantics(rows, kind, derived, expected):
+    fields, result = financial_fixture(["Subtotal: INR 1000.00", *rows, f"Grand total: INR {expected}"])
+    tax = result["tax_summary"]
+    assert fields["tax"]["value"] is None
+    assert tax["derived"] == derived and tax["status"] == "supported"
+    assert result["arithmetic"] == "pass" and result["expected"] == expected
+    assert result["tax_treatment"] == kind
+    assert len({row["evidence_ref"] for row in tax["components"]}) == len(rows)
+    assert all(row["confidence"] == "high" and row["status"] == "supported" for row in tax["components"])
+
+
+def test_model_computed_tax_is_an_alternative_but_components_reconcile():
+    fields, result = financial_fixture(
+        [
+            "Subtotal INR 1000.00",
+            "CGST 9% INR 90.00",
+            "SGST 9% INR 90.00",
+            "Grand total INR 1180.00",
+        ],
+        tax=Claim(value="180.00", quote="CGST 9% INR 90.00"),
+    )
+    assert fields["tax"]["value"] is None
+    assert fields["tax"]["alternatives"] == ["180.00"]
+    assert result["tax_summary"]["derived"] == "180.00" and result["arithmetic"] == "pass"
+    assert [part["rate"] for part in result["tax_summary"]["components"]] == ["9", "9"]
+
+
+def test_printed_aggregate_duplicates_and_missing_tax_parts():
+    base = ["Subtotal: 1000.00", "CGST 9% 90.00", "SGST 9% 90.00", "Grand total INR 1180.00"]
+    fields, result = financial_fixture([*base, "Total GST: 180.00", "CGST 9% 90.00"])
+    assert fields["tax"]["value"] == result["tax_summary"]["derived"] == "180.00"
+    assert result["arithmetic"] == "pass" and result["expected"] == "1180.00"
+    assert len(result["tax_summary"]["components"]) == 2
+
+    _, result = financial_fixture([*base[:2], "SGST 9%", base[-1]])
+    tax = result["tax_summary"]
+    assert (tax["status"], tax["derived"], result["arithmetic"]) == ("partial", None, "unavailable")
+    assert tax["components"][1]["rate"] == "9"
+    assert tax["components"][1]["amount"] is None
+    _, result = financial_fixture([*base[:2], base[-1]])
+    assert result["tax_summary"]["status"] == "partial"
+
+
+def test_conflicting_printed_aggregate_or_component_never_enters_tax_total():
+    base = ["Subtotal: 1000.00", "CGST 9% 90.00", "SGST 9% 90.00", "Grand total INR 1180.00"]
+    for line in ("Total tax: 150.00", "SGST 9% 95.00"):
+        _, result = financial_fixture([*base, line])
+        tax = result["tax_summary"]
+        assert tax["status"] == "conflict" and tax["effective"] is None
+        assert result["arithmetic"] == "fail" and "TAX_COMPONENT_MISMATCH" in result["flags"]
+
+
+def test_tax_included_in_prices_validates_against_net_base_without_double_addition():
+    _, result = financial_fixture(
+        [
+            "Taxable value 809.52",
+            "CGST included 20.24",
+            "SGST included 20.24",
+            "Grand total INR 850.00",
+            "Tax included in item prices",
+        ]
+    )
+    assert result["tax_treatment"] == "inclusive" and result["arithmetic"] == "pass"
+    assert result["equation"] == [{"key": "subtotal", "amount": "809.52"}, {"key": "tax", "amount": "40.48"}]
+
+
+def test_discount_charges_and_rounding_reconcile_with_source_signs():
+    fields, result = financial_fixture(
+        [
+            "Subtotal: 100.00",
+            "Discount: -10.00",
+            "IGST 18%: 16.20",
+            "Shipping: 10.00",
+            "Tip: 2.00",
+            "Round off: -0.20",
+            "Grand total INR 118.00",
+            "Tax exclusive",
+        ],
+        discount=Claim(value="10.00", quote="Discount: -10.00"),
+    )
+    assert fields["discount"]["value"] == "-10.00"
+    assert result["arithmetic"] == "pass" and result["expected"] == "118.00"
+    assert [term["amount"] for term in result["equation"]] == [
+        "100.00",
+        "-10.00",
+        "2.00",
+        "10.00",
+        "-0.20",
+        "16.20",
+    ]
+
+
+def test_ocr_tax_amount_larger_than_tax_inclusive_total_stays_unresolved():
+    _, result = financial_fixture(["TVA incluse 1995", "TOTAL TTC 21,50 EUR", "TVA comprise dans le total"])
+    tax = result["tax_summary"]
+    assert tax["effective"] is None and tax["status"] == "conflict"
+    assert tax["components"][0]["status"] == "conflict"
+
+
+def test_printed_aggregate_can_reconcile_while_its_itemization_is_incomplete():
+    _, result = financial_fixture(
+        [
+            "Subtotal 1000.00",
+            "CGST 9% 90.00",
+            "SGST 9%",
+            "Total tax 180.00",
+            "Grand total INR 1180.00",
+            "Tax exclusive",
+        ]
+    )
+    tax = result["tax_summary"]
+    assert tax["status"] == "partial" and tax["effective"] == tax["printed"] == "180.00"
+    assert result["arithmetic"] == "pass"
+
+
+def test_already_applied_discount_and_unreadable_adjustment():
+    rows = ["Subtotal after discount: 100.00", "Discount 10.00", "Tax 0.00", "Grand total INR 100.00"]
+    _, result = financial_fixture(rows)
+    assert result["expected"] == "100.00" and result["arithmetic"] == "pass"
+    _, result = financial_fixture([*rows, "Shipping: ?"])
+    assert result["arithmetic"] == "unavailable"

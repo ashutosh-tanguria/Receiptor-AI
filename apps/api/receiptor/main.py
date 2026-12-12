@@ -34,7 +34,7 @@ from .db import (
 )
 from .documents import ocr_installed
 from .evidence import field_status
-from .finance import finance
+from .finance import finance, financial_view
 from .fx import RETRY_DELAYS, fx_key
 from .ledger import duplicate_candidates, make_snapshot, needed_rate, render_csv, rows_for
 from .providers import ProviderPool
@@ -43,6 +43,7 @@ from .schema import (
     DuplicateDecision,
     QueryPlan,
     Question,
+    TaxEdit,
     WorkspaceInput,
     WorkspaceUpdate,
     normalize,
@@ -371,6 +372,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             receipt = scoped(session, Receipt, receipt_id, workspace)
             snapshot = make_snapshot(session, workspace)
             row = next(row for row in snapshot["rows"] if row["id"] == receipt.id)
+            fields, financial = financial_view(receipt.fields, receipt.result, receipt.evidence)
             audit = [
                 {"kind": event.kind, "revision": event.revision, "created": event.created, "data": event.data}
                 for event in session.scalars(
@@ -381,9 +383,9 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             ]
             return {
                 **row,
-                "fields": receipt.fields,
+                "fields": fields,
                 "evidence": receipt.evidence,
-                "result": receipt.result,
+                "result": financial,
                 "fingerprint": snapshot["fingerprint"],
                 "audit": audit,
             }
@@ -432,7 +434,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
     def edit(receipt_id: str, body: Correction, authorization: Auth = None):
         with db.session(write=True) as session:
             workspace, receipt, _ = checked_edit(session, authorization, receipt_id, body.revision)
-            fields = dict(receipt.fields)
+            saved_fields, saved_result = financial_view(receipt.fields, receipt.result, receipt.evidence)
+            fields = dict(saved_fields)
             changes = {}
             for name in set(body.changes) | set(body.confirmations):
                 prior = fields.get(name, field_status())
@@ -461,17 +464,53 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     )[:8]
                 changes[name] = {"before": prior["value"], "after": value}
             metadata = dict(
-                receipt.result.get("metadata")
+                saved_result.get("metadata")
                 or {"document_kind": "unknown", "total_kind": "unknown", "line_items": []}
             )
-            if fields.get("total", {}).get("status") == "confirmed" and receipt.result.get(
-                "metadata", {}
-            ).get("total_kind") in (None, "unknown", "total"):
+            if fields.get("total", {}).get("status") == "confirmed" and saved_result.get("metadata", {}).get(
+                "total_kind"
+            ) in (None, "unknown", "total"):
                 metadata["total_kind"] = "total"
+            tax_edits = dict(body.tax_components)
+            if "tax" in changes:
+                original_ref = saved_fields.get("tax", {}).get("evidence_ref")
+                for part in metadata.get("tax_components", []):
+                    if (
+                        original_ref
+                        and part.get("also_component")
+                        and part.get("evidence_ref") == original_ref
+                    ):
+                        tax_edits.setdefault(
+                            part["id"], TaxEdit(amount=fields["tax"]["value"], rate=part["rate"])
+                        )
+            if tax_edits:
+                parts = {part["id"]: dict(part) for part in metadata.get("tax_components", [])}
+                if not tax_edits.keys() <= parts.keys():
+                    error(422, "unknown_tax_component", "Select a tax component from this receipt")
+                for key, edit in tax_edits.items():
+                    part = parts[key]
+                    updated = edit.model_dump()
+                    before = {name: part[name] for name in updated}
+                    changes[f"tax_component:{key}"] = {
+                        "label": part["label"],
+                        "before": before,
+                        "after": updated,
+                    }
+                    if before != updated:
+                        part["original_evidence_ref"] = part.get(
+                            "original_evidence_ref", part["evidence_ref"]
+                        )
+                        part["evidence_ref"] = None
+                    part.update(
+                        updated,
+                        status="confirmed" if edit.amount is not None else "missing",
+                        confidence="high" if edit.amount is not None else "unknown",
+                    )
+                metadata["tax_components"] = list(parts.values())
             math = finance(fields, metadata)
             receipt.fields = fields
             receipt.result = {
-                **receipt.result,
+                **saved_result,
                 **math,
                 "metadata": metadata,
                 "review": bool(math["flags"]),
@@ -502,7 +541,10 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 .with_for_update()
             )
             if job.state == "retryable" and job.attempt < JOB_ATTEMPTS:
-                if any(field.get("source_kind") == "human" for field in receipt.fields.values()):
+                if any(field.get("source_kind") == "human" for field in receipt.fields.values()) or any(
+                    part.get("status") == "confirmed" or "original_evidence_ref" in part
+                    for part in receipt.result.get("metadata", {}).get("tax_components", [])
+                ):
                     error(
                         409,
                         "human_revision",

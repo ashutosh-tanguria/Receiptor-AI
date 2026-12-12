@@ -96,7 +96,10 @@ def build_graph(
         metadata = supported_metadata(Extraction.model_validate(state["extracted"]), fields, state["lines"])
         result = finance(fields, metadata)
         uncertain = unresolved(fields)
-        if fields["tax"]["status"] in ("unsupported", "conflict", "weak"):
+        if (
+            fields["tax"]["status"] in ("unsupported", "conflict", "weak")
+            and result["tax_summary"]["effective"] is None
+        ):
             uncertain.append("tax")
         if "TOTAL_MISMATCH" in result["flags"] and "total" not in uncertain:
             uncertain.append("total")
@@ -156,7 +159,7 @@ def build_graph(
                     "status": "unsupported",
                     "alternatives": readings[:8],
                 }
-        return {"fields": fields, "verified_call": True}
+        return {"fields": fields, "extracted": proposal.model_dump(), "verified_call": True}
 
     def review_node(state: State):
         progress("review")
