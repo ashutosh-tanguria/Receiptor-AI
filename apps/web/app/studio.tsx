@@ -1,8 +1,8 @@
 "use client";
 
-import { ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, FileScan, FileText, LocateFixed, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { api, categories, currencyText, download, fieldLabels, formatFlag, stages, taxLabel, type Field, type Receipt, type Row, type TaxEdit } from "./domain";
+import { ArrowDownToLine, ArrowLeftRight, ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FileScan, FileText, LocateFixed, RotateCcw, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { api, categories, currencyText, download, fieldLabels, formatFlag, processingMessage, taxLabel, type Field, type Receipt, type Row, type TaxEdit } from "./domain";
 import { Empty, Notice, Spinner, Status } from "./ui";
 
 type Props = {
@@ -22,6 +22,9 @@ function DocumentPane({receipt, token, selected, page, setPage}: {
   const [source, setSource] = useState<{ url: string; key: string; width: number; height: number } | null>(null);
   const [failed, setFailed] = useState("");
   const [zoom, setZoom] = useState(1);
+  const stage = useRef<HTMLDivElement>(null);
+  const highlight = useRef<HTMLSpanElement>(null);
+  const [rotation, setRotation] = useState(0);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
   async function getOriginal() {
@@ -51,6 +54,19 @@ function DocumentPane({receipt, token, selected, page, setPage}: {
   const shown = source?.key === key ? source : null;
   const dimension = shown?.width && shown?.height ? [shown.width, shown.height] : null;
   const box = hit?.box;
+  const quarterTurn = rotation % 180 !== 0;
+  const aspect = dimension ? dimension[0] / dimension[1] : 1;
+  useEffect(() => {
+    if (!stage.current || !highlight.current) return;
+    const frame = stage.current.getBoundingClientRect();
+    const region = highlight.current.getBoundingClientRect();
+    if (region.top < frame.top || region.bottom > frame.bottom || region.left < frame.left || region.right > frame.right) {
+      stage.current.scrollBy({
+        top: region.top + region.height / 2 - frame.top - frame.height / 2,
+        left: region.left + region.width / 2 - frame.left - frame.width / 2,
+      });
+    }
+  }, [hit, aspect, shown, rotation, zoom]);
   return <section id="receipt-original" className="panel original">
     <div className="panel-head"><div className="file-heading"><FileScan size={19}/><div><h2>Original source</h2><p>{receipt.filename}</p></div></div>
       <button className="icon-button" aria-label="Download original" title="Download original" onClick={() => void getOriginal()} disabled={downloading}>
@@ -60,21 +76,25 @@ function DocumentPane({receipt, token, selected, page, setPage}: {
     <div className="preview-tools">
       <div><button className="icon-button" aria-label="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft size={16}/></button>
         <span>Page {page} of {receipt.pages}</span><button className="icon-button" aria-label="Next page" disabled={page >= receipt.pages} onClick={() => setPage(page + 1)}><ChevronRight size={16}/></button></div>
-      <div><button className="icon-button" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(zoom - .25)}><ZoomOut size={17}/></button>
+      <div><button className="icon-button" aria-label="Rotate page clockwise" onClick={() => setRotation((rotation + 90) % 360)}><RotateCw size={16}/></button><button className="icon-button" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => setZoom(zoom - .25)}><ZoomOut size={17}/></button>
         <span>{Math.round(zoom * 100)}%</span><button className="icon-button" aria-label="Zoom in" disabled={zoom >= 2.5} onClick={() => setZoom(zoom + .25)}><ZoomIn size={17}/></button></div>
     </div>
-    <div className="preview-stage">
-      {shown ? <div className="preview-paper" style={{width: `${zoom * 100}%`}}>
+    <div className="preview-stage" ref={stage}>
+      {shown ? <div className="preview-paper" style={{
+        width: `${zoom * 100}%`, aspectRatio: dimension ? (quarterTurn ? 1 / aspect : aspect) : undefined,
+      }}><div className={dimension ? "preview-image" : undefined} style={dimension ? {
+        width: quarterTurn ? `${aspect * 100}%` : "100%", transform: `translate(-50%, -50%) rotate(${rotation}deg)`,
+      } : undefined}>
         {/* The authenticated blob URL exists only in this browser tab. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={shown.url} alt={`Page ${page} of ${receipt.filename}`} onLoad={event => {
           const {naturalWidth, naturalHeight} = event.currentTarget;
           setSource(current => current?.key === key ? {...current, width: naturalWidth, height: naturalHeight} : current);
         }}/>
-        {box && dimension && <span className="source-box" aria-label="Matched OCR region"
+        {box && dimension && <span className="source-box" ref={highlight} aria-label="Matched OCR region"
           style={{left:`${box[0] / dimension[0] * 100}%`,top:`${box[1] / dimension[1] * 100}%`,
             width:`${box[2] / dimension[0] * 100}%`,height:`${box[3] / dimension[1] * 100}%`}}/>}
-      </div> : failed === key ? <Empty title="Preview unavailable" message="The original can be reviewed when page rendering succeeds."/> :
+      </div></div> : failed === key ? <Empty title="Preview unavailable" message="The original can be reviewed when page rendering succeeds."/> :
         <Spinner label="Rendering document…"/>}
     </div>
     <div className="preview-caption">{hit ? <><LocateFixed size={15}/>{hit.kind === "ocr" ? "OCR match" : "PDF text match"} · Page {page}<q>{hit.text}</q></> :
@@ -112,8 +132,8 @@ function FieldRow({name, field, draft, checked, selected, onEdit, onConfirm, onE
   </div>;
 }
 
-function FieldsPane({receipt, save, busy, choose, selected}: {
-  receipt: Receipt; save: Props["save"]; busy: boolean; choose: (value: string) => void; selected: string;
+function FieldsPane({receipt, save, busy, choose, selected, next}: {
+  receipt: Receipt; save: Props["save"]; busy: boolean; choose: (value: string) => void; selected: string; next?: () => void;
 }) {
   const [changes, setChanges] = useState<Record<string, string>>({});
   const [confirm, setConfirm] = useState<Record<string, boolean>>({});
@@ -131,7 +151,10 @@ function FieldsPane({receipt, save, busy, choose, selected}: {
   async function submit(event: FormEvent) {
     event.preventDefault();
     const patch = Object.fromEntries(submitted.map(name => [name, changes[name].trim() || null]));
-    if (pending && await save(receipt, patch, checked, componentPatch)) { setChanges({}); setConfirm({}); setTaxEdits({}); }
+    const advance = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "next";
+    if (pending && !await save(receipt, patch, checked, componentPatch)) return;
+    setChanges({}); setConfirm({}); setTaxEdits({});
+    if (advance) next?.();
   }
   function row(name: string) { return <FieldRow key={name} name={name} field={receipt.fields[name]} draft={changes[name]}
     checked={confirm[name] || false} selected={selected === name}
@@ -142,6 +165,21 @@ function FieldsPane({receipt, save, busy, choose, selected}: {
     <form onSubmit={submit}>
       <div className="breakdown-heading"><h3>Financial breakdown</h3><span>{receipt.currency ?? "Currency unknown"}</span></div>
       <div className="field-grid">{["subtotal", "discount", "tax", "total"].map(row)}</div>
+        <details className="extra-fields derivation"><summary>How the total was checked</summary>
+          {receipt.result.equation?.length ? <div className="equation">
+            {receipt.result.equation.map(term => <div key={term.key}><span>{term.key === "tax" ? ({
+              printed: "Printed tax", derived: "Derived tax", reviewed: "Reviewed tax",
+            })[receipt.result.tax_summary?.effective_source ?? "derived"] : fieldLabels[term.key] ?? term.key}</span>
+              <strong>{term.key === "subtotal" || term.amount.startsWith("-") ? "" : "+"}{currencyText(term.amount, receipt.currency, false)}</strong></div>)}
+            <div className="equation-result"><span>Calculated total</span><strong>{currencyText(receipt.result.expected ?? null, receipt.currency)}</strong></div>
+            <div><span>Grand total</span><strong>{currencyText(receipt.total, receipt.currency)}</strong></div>
+          </div> : <div className="report-content"><p>{receipt.result.arithmetic === "fail" ?
+            "Resolve the conflicting tax amounts to reconcile this receipt." : "The source does not establish a complete equation."}</p></div>}
+          <div className="kv">
+            <p>Tax treatment <strong className="category">{receipt.result.tax_treatment ?? "Unknown"}{receipt.result.tax_treatment_source === "arithmetic" ? " · inferred from amounts" : ""}</strong></p>
+            <p>Extraction path <strong>{receipt.result.source === "ocr" ? "OCR · local rules" : receipt.result.source === "model" ? "AI + source checks" : "Processing"}</strong></p>
+          </div>
+        </details>
       {tax && <div className="tax-section">
         <div className="tax-summary-line"><div><span>Printed tax total</span><strong>{currencyText(tax.printed, receipt.currency)}</strong></div>
           <div><span>Derived tax total</span><strong>{currencyText(tax.derived, receipt.currency)}</strong></div></div>
@@ -176,8 +214,11 @@ function FieldsPane({receipt, save, busy, choose, selected}: {
         <div className="field-grid">{["tip", "service_charge", "shipping", "rounding", "invoice_number"].map(row)}</div>
       </details>
       <div className="panel-foot edit-foot"><p>{pending ? `${pending} unsaved ${pending === 1 ? "change" : "changes"}` : "Edits are recorded in the receipt history."}</p>
-        <button className="button primary" disabled={!pending || busy || receipt.job.state === "processing" || receipt.job.state === "queued"}>
-          {busy ? "Saving…" : "Save changes"}</button></div>
+        <div className="inline-actions"><button className="button primary" disabled={!pending || busy || receipt.job.state === "processing" || receipt.job.state === "queued"}>
+          {busy ? "Saving…" : "Save changes"}</button>
+          {next && <button className="button secondary" value="next" disabled={busy ||
+            (pending > 0 && ["queued", "processing"].includes(receipt.job.state))}>
+            {pending ? "Save & next" : "Next receipt"} <ArrowRight size={15}/></button>}</div></div>
     </form>
   </section>;
 }
@@ -188,7 +229,12 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
   const page = selection?.id === receipt?.id ? selection?.page ?? defaultPage : defaultPage;
   const initial = receipt?.fields.total?.evidence_ref ? "total" : "";
   const selected = selection?.id === receipt?.id ? selection?.field ?? initial : initial;
-  const activeRows = useMemo(() => [...rows].reverse(), [rows]);
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const activeRows = useMemo(() => [...rows].reverse().filter(row => !reviewOnly ||
+    (!["outside_period", "excluded", "processing"].includes(row.inclusion) &&
+      (row.inclusion !== "verified" || ["conflict", "partial"].includes(row.tax_evidence)))), [rows, reviewOnly]);
+  const nextRow = activeRows[activeRows.findIndex(row => row.id === receipt?.id) + 1];
+  const selectedInQueue = activeRows.some(row => row.id === receipt?.id);
   function choose(field: string) {
     if (!receipt) return;
     const component = receipt.result.tax_summary?.components.find(part => part.id === field);
@@ -198,12 +244,15 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
     }
   }
   return <div className="stack">
-    {activeRows.length ? <div className="studio-select">
+    {rows.length ? <div className="studio-select">
       <label htmlFor="select-receipt"><FileText size={17}/> Document</label>
       <select id="select-receipt" value={receipt?.id ?? ""} onChange={e => open(e.target.value)}>
         <option value="" disabled>Select a receipt</option>{activeRows.map(row => <option value={row.id} key={row.id}>{row.filename}</option>)}
+        {receipt && !selectedInQueue && <option value={receipt.id}>{receipt.filename}</option>}
       </select>
-      {receipt && <Status row={receipt}/>}
+      <label className="review-filter"><input type="checkbox" checked={reviewOnly} onChange={event => setReviewOnly(event.target.checked)}/>
+        Review only{reviewOnly ? ` (${activeRows.length})` : ""}</label>
+      {reviewOnly && !activeRows.length && <small>No receipts match the review filter.</small>}
     </div> : <Empty title="No receipts to verify" message="Upload a receipt in the inbox to review its fields and original source."/>}
     {error && <Notice>{error}</Notice>}
     {loading && !receipt && <Spinner label="Loading receipt…"/>}
@@ -216,33 +265,20 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
       {!!receipt.flags.length && <Notice tone="note"><strong>Needs review</strong><div className="flag-list">
         {receipt.flags.map(flag => <span key={flag}>{formatFlag(flag)}</span>)}</div></Notice>}
       {receipt.job.error && receipt.inclusion !== "excluded" && <Notice tone="note">
-        <div className="inline-actions"><span>{receipt.job.error.replaceAll("_", " ")} · {stages[receipt.job.progress] || receipt.job.progress}</span>
+        <div className="inline-actions"><span>{processingMessage(receipt.job.error)} {receipt.job.state === "failed" ? "Retry limit reached." : ""}</span>
           {receipt.job.state === "retryable" && <button className="button secondary small" disabled={busy} onClick={() => retry(receipt.id)}><RotateCcw size={14}/> Retry receipt</button>}</div>
       </Notice>}
+      {receipt.result.verification_error && <Notice tone="note">Targeted reread paused. {processingMessage(receipt.result.verification_error)}</Notice>}
       <div className="studio-grid">
         <DocumentPane key={receipt.id} receipt={receipt} token={token} selected={selected} page={page}
           setPage={newPage => setSelection({id: receipt.id, field: selected, page: newPage})}/>
-        <FieldsPane key={`${receipt.id}:${receipt.revision}`} receipt={receipt} save={save} busy={busy} choose={choose} selected={selected}/>
+        <FieldsPane key={`${receipt.id}:${receipt.revision}`} receipt={receipt} save={save} busy={busy} choose={choose} selected={selected} next={nextRow ? () => open(nextRow.id) : undefined}/>
       </div>
-      <div className="compact-grid">
-        <section className="panel"><div className="panel-head"><div><h2>Reconciliation</h2><p>Calculation against the grand total</p></div></div>
-          {receipt.result.equation?.length ? <div className="equation">
-            {receipt.result.equation.map(term => <div key={term.key}><span>{term.key === "tax" ? ({
-              printed: "Printed tax", derived: "Derived tax", reviewed: "Reviewed tax",
-            })[receipt.result.tax_summary?.effective_source ?? "derived"] : fieldLabels[term.key] ?? term.key}</span>
-              <strong>{term.key === "subtotal" || term.amount.startsWith("-") ? "" : "+"}{currencyText(term.amount, receipt.currency, false)}</strong></div>)}
-            <div className="equation-result"><span>Calculated total</span><strong>{currencyText(receipt.result.expected ?? null, receipt.currency)}</strong></div>
-            <div><span>Grand total</span><strong>{currencyText(receipt.total, receipt.currency)}</strong></div>
-          </div> : <div className="report-content"><p>{receipt.result.arithmetic === "fail" ?
-            "Resolve the conflicting tax amounts to reconcile this receipt." : "The source does not establish a complete equation."}</p></div>}
-          <div className="kv">
-            <p>Tax treatment <strong className="category">{receipt.result.tax_treatment ?? "Unknown"}{receipt.result.tax_treatment_source === "arithmetic" ? " · inferred from amounts" : ""}</strong></p>
-            <p>Extraction path <strong>{receipt.result.source === "ocr" ? "OCR · local rules" : receipt.result.source === "model" ? "AI + source checks" : "Processing"}</strong></p>
-          </div>
-        </section>
+      <div>
         <section className="panel"><div className="panel-head"><div><h2>Historical FX</h2><p>Reference rate for reporting</p></div><ArrowLeftRight size={17}/></div>
           {receipt.fx ? <><div className="kv"><p>Original amount <strong>{currencyText(receipt.total, receipt.currency)}</strong></p>
-            <p>Reference rate <strong className="tabular">{receipt.fx.rate}</strong></p><p>Observed <strong>{receipt.fx.observed_date}</strong></p>
+            <p>Reporting amount <strong>{currencyText(receipt.converted, receipt.fx.quote)}</strong></p>
+            <p>Reference rate <strong className="tabular">{receipt.fx.rate} {receipt.fx.quote} / {receipt.fx.base}</strong></p><p>Requested <strong>{receipt.fx.requested_date}</strong></p><p>Observed <strong>{receipt.fx.observed_date}</strong></p>
             <p>Source <strong>{receipt.fx.source}</strong></p></div>
             {!!receipt.fx.providers.length && <details className="extra-fields"><summary>{receipt.fx.providers.length} contributing providers</summary>
               <ul className="provider-list">{receipt.fx.providers.map((provider, index) => <li key={index}>{provider.key} · {provider.date} · {provider.rate}</li>)}</ul></details>}</> :

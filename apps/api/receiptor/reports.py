@@ -135,7 +135,7 @@ def render_pdf(snapshot: dict) -> bytes:
             (
                 f"{currency} {snapshot['totals']['refunds']}",
                 f"{currency} {known_tax['amount']}" if known_tax else "Unknown",
-                str(sum(counts[key] for key in REVIEW) + len(tax_review)),
+                str(snapshot["dashboard"]["review"]),
                 str(counts["excluded"] + counts["outside_period"]),
             )
         ],
@@ -232,6 +232,6 @@ def render_pdf(snapshot: dict) -> bytes:
                 (references[row["id"]], row["id"], row["filename"], str(row["pages"]), str(row["revision"]))
                 for row in rows
             ],
-            (13, 62, 73, 14, 18),
+            (13, 76, 61, 14, 16),
         )
     return bytes(pdf.output())

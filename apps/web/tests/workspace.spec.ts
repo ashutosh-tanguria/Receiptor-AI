@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const fixture = (name: string) => resolve(process.cwd(), "../../fixtures/samples", name);
-const evidence = (name: string) => resolve(process.cwd(), "../../docs/evidence", name);
+const evidence = (name: string) => resolve(process.env.RECEIPTOR_SCREENSHOTS ?? resolve(process.cwd(), "../../docs/evidence"), name);
 const screenshot = (page: Page, name: string) => process.env.RECEIPTOR_SAVE_EVIDENCE === "1"
   ? page.screenshot({ path: evidence(name), fullPage: true, animations: "disabled" }) : Promise.resolve();
 
@@ -18,11 +18,15 @@ test("desktop mixed batch, verification, proof, query and CSV from fresh local w
   const exceptions: string[] = [];
   page.on("pageerror", error => exceptions.push(error.message));
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Every expense. Every source." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Spending with the receipts." })).toBeVisible();
   await screenshot(page, "desktop-landing.png");
+  await page.getByRole("button", {name: "Convert", exact: true}).click();
+  await expect(page.getByText("INR 3,563.10")).toBeVisible();
+  await page.getByRole("button", {name: "Reconcile", exact: true}).click();
+  await expect(page.getByText("USD 42.80 reconciled")).toBeVisible();
   await page.getByRole("button", { name: "Start workspace" }).click();
   await page.getByRole("button", { name: "Upload receipts" }).click();
-  await page.locator('input[type="file"]').setInputFiles([
+  await page.locator("#receipt-input").setInputFiles([
     ...["clean_gst.png", "hotel_fr.pdf", "duplicate_exact.png", "cropped_total.png"].map(name => ({
       name, mimeType: name.endsWith(".pdf") ? "application/pdf" : "image/png", buffer: readFileSync(fixture(name)),
     })),
@@ -44,6 +48,14 @@ test("desktop mixed batch, verification, proof, query and CSV from fresh local w
   await page.getByRole("button", { name:"Show Printed tax evidence" }).click();
   await expect(page.locator(".preview-caption")).toContainText("GST inclusive");
   await screenshot(page, "desktop-studio.png");
+  await page.getByRole("button", {name: "Rotate page clockwise"}).click();
+  await expect(page.locator(".preview-image")).toHaveCSS("transform", /matrix\(0, 1, -1, 0,/);
+  await page.getByRole("button", {name: "Zoom in"}).click();
+  await expect(page.getByText("125%", {exact:true})).toBeVisible();
+  await expect(page.locator(".source-box")).toBeVisible();
+  await page.getByRole("checkbox", {name:/Review only/}).check();
+  await expect(page.locator("#select-receipt option", {hasText:"hotel_fr.pdf"})).toHaveCount(0);
+  await page.getByRole("checkbox", {name:/Review only/}).uncheck();
   await page.getByLabel("Category", { exact: true }).selectOption("office");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Corrections saved.")).toBeVisible();
@@ -77,6 +89,12 @@ test("desktop mixed batch, verification, proof, query and CSV from fresh local w
   expect(csv).toContain("excluded");
   const fingerprint = await page.locator(".fingerprint code").innerText();
   expect(csv).toContain(fingerprint);
+  const [report] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", {name: "Download PDF", exact:true}).click(),
+  ]);
+  expect(report.suggestedFilename()).toBe("receiptor-ledger.pdf");
+  expect(readFileSync((await report.path())!).subarray(0, 4).toString()).toBe("%PDF");
   await page.reload();
   await expect(page.getByRole("heading", {name:"Spending overview"})).toBeVisible();
   await expect(page.getByRole("button", {name:"View verified spending proof"})).toBeVisible();
@@ -89,7 +107,7 @@ test("mobile upload, stacked source review, navigation and keyboard interaction"
   await screenshot(page,"mobile-landing.png");
   await page.getByRole("button",{name:"Start workspace"}).click();
   await page.getByRole("button",{name:"Upload receipts"}).click();
-  await page.locator('input[type="file"]').setInputFiles(fixture("clean_gst.png"));
+  await page.locator("#receipt-input").setInputFiles(fixture("clean_gst.png"));
   const row = page.getByRole("row").filter({hasText:"clean_gst.png"});
   await expect(row.getByText("Verified",{exact:true})).toBeVisible();
   await row.getByRole("button",{name:/clean_gst.png/}).first().click();
@@ -148,7 +166,7 @@ test("tax evidence and corrections reconcile with insights and a filtered CSV", 
   await page.goto("/");
   await page.getByRole("button", {name:"Start workspace"}).click();
   await page.getByRole("button", {name:"Upload receipts"}).click();
-  await page.locator('input[type="file"]').setInputFiles([
+  await page.locator("#receipt-input").setInputFiles([
     {name:"amber-tax.png", mimeType:"image/png", buffer},
     {name:"amber-duplicate.png", mimeType:"image/png", buffer},
     {name:"clean_gst.png", mimeType:"image/png", buffer:readFileSync(fixture("clean_gst.png"))},

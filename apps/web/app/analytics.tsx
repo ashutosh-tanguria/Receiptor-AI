@@ -55,7 +55,7 @@ function ExactHint({point, currency, date = false, detail}: {point?: Point; curr
     <small>{point.receipt_ids.length} {point.receipt_ids.length === 1 ? "receipt" : "receipts"}{detail ? ` · ${detail}` : ""}</small></div>;
 }
 
-export function DashboardMetrics({snapshot, proof, drill, goInbox}: ChartProps & {proof: (kind: Inclusion) => void; goInbox: () => void}) {
+export function DashboardMetrics({snapshot, proof, drill, goInbox, more = false}: ChartProps & {proof: (kind: Inclusion) => void; goInbox: () => void; more?: boolean}) {
   const { dashboard, currency, totals, counts } = snapshot;
   const tax = dashboard.tax;
   const metrics: {title: string; value: string | number; note: string; action?: () => void}[] = [
@@ -75,11 +75,12 @@ export function DashboardMetrics({snapshot, proof, drill, goInbox}: ChartProps &
     {title: "Provisional amounts", value: currencyText(totals.provisional, currency),
       note: `${counts.provisional} converted · held for review`, action: () => proof("provisional")},
   ];
-  return <section className="financial-metrics" aria-label="Canonical totals">
-    {metrics.map(({title, value, note, action}, index) => {
+  const visible = (more ? [2, 3, 4, 6] : [0, 1, 5, 7]).map(index => metrics[index]);
+  return <section className="financial-metrics" aria-label={more ? "Additional metrics" : "Canonical totals"}>
+    {visible.map(({title, value, note, action}, index) => {
       const contents = <><span>{title}{action && <ArrowUpRight size={14}/>}</span><strong>{value}</strong><small title={note}>{note}</small></>;
-      return action ? <button type="button" className="financial-metric" key={title} data-primary={index === 0}
-        aria-label={index === 0 ? "View verified spending proof" : undefined} onClick={action}>{contents}</button> :
+      return action ? <button type="button" className="financial-metric" key={title} data-primary={!more && index === 0}
+        aria-label={!more && index === 0 ? "View verified spending proof" : undefined} onClick={action}>{contents}</button> :
         <div className="financial-metric" key={title}>{contents}</div>;
     })}
   </section>;

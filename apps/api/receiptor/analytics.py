@@ -106,7 +106,8 @@ def dashboard_data(rows: list[dict], currency: str, counts: dict) -> dict:
     ]
     return {
         "processed": sum(row["job"]["state"] not in ("queued", "processing") for row in visible),
-        "review": sum(counts[status] for status in REVIEW),
+        "review": sum(counts[status] for status in REVIEW)
+        + sum(row["tax_evidence"] in ("conflict", "partial") for row in verified),
         "average": rounded(
             sum((Decimal(row["converted"]) for row in purchases), ZERO) / len(purchases), currency
         )

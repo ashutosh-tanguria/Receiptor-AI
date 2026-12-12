@@ -10,7 +10,7 @@ export type Fx = {
 export type Candidate = { receipt_id: string; filename: string; reason: string; decision: string | null };
 export type Row = {
   id: string; filename: string; pages: number; revision: number; merchant: string | null;
-  date: string | null; currency: string | null; total: string | null; tax: string | null;
+  date: string | null; currency: string | null; total: string | null; tax: string | null; tax_evidence: string;
   category: string | null; converted: string | null; inclusion: Inclusion; fx: Fx | null;
   flags: string[]; duplicates: Candidate[];
   job: { id: string; state: string; progress: string; attempt: number; error: string | null };
@@ -29,6 +29,7 @@ export type Snapshot = {
   rows: Row[]; counts: Record<Inclusion, number>; totals: Record<"verified" | "provisional" | "refunds", string>;
   evidence_counts: {evaluated: number; source_backed: number; human_confirmed: number};
   dashboard: DashboardData; usage: Usage[];
+  call_budget: {used: number; cap: number; service_limit_reached: boolean; enabled: boolean};
 };
 export type Field = {
   value: string | null; confidence: string; status: string; reasons: string[];
@@ -48,6 +49,7 @@ export const taxLabel = (label: string) => ({
 export type Receipt = Row & {
   fields: Record<string, Field>; evidence: Evidence[]; fingerprint: string;
   result: {
+    verification_error?: string | null;
     arithmetic?: string; expected?: string | null; source?: string;
     tax_treatment?: string; tax_treatment_source?: string | null;
     equation?: {key: string; amount: string}[];
@@ -80,6 +82,19 @@ export const stages: Record<string, string> = {
   match_evidence: "Matching evidence", validate: "Checking amounts", targeted_verify: "Re-reading uncertain fields",
   review: "Routing to review", historical_fx: "Checking historical FX", saved: "Saved",
 };
+export function processingMessage(code: string) {
+  const messages: Record<string, string> = {
+    rate_limited: "The model provider is temporarily rate limited.",
+    budget_or_verification_used: "The daily AI budget or the receipt’s reread allowance has been reached.",
+    provider_timeout_or_network: "The model provider timed out or could not be reached.",
+    invalid_provider_output: "The model returned an unreadable response.",
+    no_readable_ocr: "No readable text was found. Try a sharper scan or review the original.",
+    private_storage_unavailable: "Private storage could not be reached. The document can be retried.",
+    document_processing_error: "Processing paused. Try again from the receipt.",
+    provider_not_configured: "No model route is configured.",
+  };
+  return messages[code] ?? code.replaceAll("_", " ");
+}
 export const formatFlag = (flag: string) => {
   const labels: Record<string, string> = {
     TOTAL_MISMATCH: "Printed total differs from the breakdown", DOCUMENT_KIND_REVIEW: "Document type needs review",

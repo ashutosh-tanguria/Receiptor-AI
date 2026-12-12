@@ -155,6 +155,7 @@ function App() {
       const data = await json<Snapshot>(`/api/workspaces/${workspace.id}/analytics`, workspace.token);
       if (generation !== sessionGeneration.current || sequence !== refreshSequence.current) return;
       setSnapshot(data);
+      return data;
     } catch (err) {
       if (generation !== sessionGeneration.current || sequence !== refreshSequence.current) return;
       if (err instanceof ApiError && err.status === 401) {
@@ -177,9 +178,42 @@ function App() {
         if (mounted) { const next = {...data, token}; setWork(next); saveWorkspace(next); }
       }).catch(() => {});
     }, 0);
-    const interval = window.setInterval(() => { if (!document.hidden) void refresh(stored); }, 4600);
-    return () => { mounted = false; window.clearTimeout(timer); window.clearInterval(interval); };
+    return () => { mounted = false; window.clearTimeout(timer); };
   }, [workId, token, refresh]);
+
+  const processing = Boolean(snapshot?.counts.processing);
+  useEffect(() => {
+    if (!workId || !token) return;
+    const stored = {id: workId, token} as Workspace;
+    let timer: number;
+    let active = true;
+    let inFlight = false;
+    let failures = 0;
+    function schedule(delay: number) {
+      window.clearTimeout(timer);
+      if (active && !document.hidden) timer = window.setTimeout(poll, delay);
+    }
+    async function poll() {
+      if (!active || document.hidden || inFlight) return;
+      inFlight = true;
+      const data = await refresh(stored);
+      inFlight = false;
+      failures = data ? 0 : failures + 1;
+      schedule(failures ? Math.min(60_000, 3000 * 2 ** Math.min(failures, 5)) :
+        data?.counts.processing ? 2300 : 45_000);
+    }
+    function visibility() {
+      if (document.hidden) window.clearTimeout(timer);
+      else void poll();
+    }
+    schedule(processing ? 1800 : 45_000);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [workId, token, processing, refresh]);
 
   async function start(demo: boolean) {
     setLoading(true); setNotice(""); setSuccess("");
@@ -345,7 +379,8 @@ function App() {
         <div className="page-head"><div><h1>{section === "overview" ? "Spending overview" : current.label}</h1><p>{current.description}</p></div>
           {section === "overview" && (work.demo ? <button className="button secondary" onClick={() => go("inbox")}>View inbox <ArrowRight size={16}/></button> :
             <button className="button primary" onClick={() => go("inbox")}><Upload size={16}/> Upload receipts</button>)}</div>
-        <ReportingScope key={`${work.id}:${work.revision}`} workspace={work} busy={busy} save={savePreferences}/>
+        {["overview", "ledger", "insights", "reports", "assistant"].includes(section) &&
+          <ReportingScope key={`${work.id}:${work.revision}`} workspace={work} busy={busy} save={savePreferences}/>}
         {notice && <Notice>{notice} <button className="text-button" onClick={refreshPage}>Refresh workspace</button></Notice>}
         {success && <Notice tone="success">{success}</Notice>}
         {pending > 0 && <div className="live-strip"><Spinner label={`${pending} ${pending === 1 ? "receipt" : "receipts"} processing`}/></div>}
@@ -359,8 +394,9 @@ function App() {
           section === "ledger" ? <Ledger snapshot={snapshot} open={open} category={category} setCategory={setCategory} goUpload={() => go("inbox")}/> :
           section === "insights" ? <Insights snapshot={snapshot} drill={drill}/> :
           section === "assistant" ? <Conversation history={history} busy={busy} send={send} open={open}/> :
-          <Reports snapshot={snapshot} proof={id => void showProof(id)} busy={busy} exportFile={() => void mutate(() =>
-            download(`/api/workspaces/${work.id}/export?format=csv`,work.token,"receiptor-ledger.csv"), "CSV downloaded.")}/>}
+          <Reports snapshot={snapshot} proof={id => void showProof(id)} busy={busy} exportFile={format => void mutate(() =>
+            download(`/api/workspaces/${work.id}/export?format=${format}`, work.token, `receiptor-ledger.${format}`),
+            `${format.toUpperCase()} downloaded.`)}/>}
         <div className="app-foot"><span><ShieldCheck size={14}/> Private guest workspace</span><span>Reference FX for expense reporting</span></div>
       </div>
     </main>

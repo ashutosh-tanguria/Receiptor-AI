@@ -1,13 +1,14 @@
 "use client";
 
-import { ArrowDownToLine, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronRight, FileSearch, FileText, Fingerprint, ReceiptText, Search, Upload } from "lucide-react";
+import { ArrowDownToLine, Camera, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronRight, FileSearch, FileText, Fingerprint, ReceiptText, Search, Upload } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
-import { categories, currencyText, stages, statusLabels, type Inclusion, type Point, type Proof, type Row, type Snapshot, type UploadResult } from "./domain";
+import { categories, currencyText, processingMessage, stages, statusLabels, type Inclusion, type Point, type Proof, type Row, type Snapshot, type UploadResult } from "./domain";
 import { Dialog, Empty, Notice, Spinner, Status } from "./ui";
-import { CategoryChart, DashboardMetrics, TrendChart } from "./analytics";
+import { DashboardMetrics, TrendChart } from "./analytics";
 
 export function UploadBox({upload, demo, busy}: {upload: (files: File[]) => void; demo: boolean; busy: boolean}) {
   const input = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   if (demo) return <Notice tone="note">This workspace runs the supplied synthetic receipts through local OCR. Start a standard workspace to upload your own samples.</Notice>;
   return <div className={`dropzone ${over ? "drop-active" : ""}`}
@@ -18,7 +19,10 @@ export function UploadBox({upload, demo, busy}: {upload: (files: File[]) => void
     <div><h3>Drop receipts here</h3><p>JPG, PNG and PDF · Up to 10 files, 10 MB each</p></div>
     <input id="receipt-input" ref={input} type="file" multiple accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
       className="visually-hidden" onChange={event => { upload(Array.from(event.target.files ?? [])); event.target.value = ""; }}/>
-    <button className="button secondary" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Uploading…" : "Choose files"}</button>
+    <input ref={camera} type="file" accept="image/*" capture="environment" className="visually-hidden"
+      tabIndex={-1} aria-label="Capture a receipt photo" onChange={event => { upload(Array.from(event.target.files ?? [])); event.target.value = ""; }}/>
+    <div className="inline-actions"><button className="button secondary" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Uploading…" : "Choose files"}</button>
+      <button className="button secondary capture-action" disabled={busy} onClick={() => camera.current?.click()}><Camera size={16}/> Take photo</button></div>
   </div>;
 }
 
@@ -35,7 +39,7 @@ export function Inbox({rows, upload, busy, demo, outcomes, open}: {
         <th>Document</th><th>Progress</th><th>Status</th><th><span className="visually-hidden">Open</span></th>
       </tr></thead><tbody>{[...rows].reverse().map(row => <tr key={row.id}>
         <td><button className="file-link" onClick={() => open(row.id)}><FileText size={17}/><span>{row.filename}<small>{row.pages} {row.pages === 1 ? "page" : "pages"}</small></span></button></td>
-        <td><span className="table-quiet">{row.job.error ? row.job.error.replaceAll("_", " ") : stages[row.job.progress] || row.job.progress}</span></td>
+        <td><span className="table-quiet">{row.job.error ? processingMessage(row.job.error) : stages[row.job.progress] || row.job.progress}</span></td>
         <td><Status row={row}/></td><td><button className="icon-button" onClick={() => open(row.id)} aria-label={`Open ${row.filename}`}><ChevronRight size={17}/></button></td>
       </tr>)}</tbody></table></div> : <Empty title="Your inbox is empty" message="Once you upload documents, you can track each file here."/>}
     </section>
@@ -113,30 +117,45 @@ export function Overview({snapshot, proof, drill, open, goInbox, goInsights, dem
   snapshot: Snapshot; proof: (id: Inclusion) => void; drill: (point: Point, context: string) => void; open: (id: string) => void; goInbox: () => void; goInsights: () => void;
   demo: boolean;
 }) {
-  const active = snapshot.rows.filter(row => !["verified", "outside_period", "excluded", "processing"].includes(row.inclusion));
+  const active = snapshot.rows.filter(row => !["outside_period", "excluded", "processing"].includes(row.inclusion) &&
+    (row.inclusion !== "verified" || row.tax_evidence === "conflict" || row.tax_evidence === "partial"));
+  const recent = [...snapshot.rows].filter(row => row.inclusion === "verified").sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "")).slice(0, 5);
   const calls = snapshot.usage;
   const timedCalls = calls.flatMap(call => call.ms == null ? [] : [call.ms]);
   return <div className="stack">
     <DashboardMetrics snapshot={snapshot} proof={proof} drill={drill} goInbox={goInbox}/>
-    <div className="analytics-overview"><TrendChart snapshot={snapshot} drill={drill}/><CategoryChart snapshot={snapshot} drill={drill}/></div>
-    <div className="dashboard-links"><span>Verified refunds <strong>{currencyText(snapshot.totals.refunds, snapshot.currency)}</strong></span>
-      <button className="text-button" onClick={goInsights}>Explore insights <ArrowRight size={15}/></button></div>
     {demo && <DemoGuide rows={snapshot.rows} open={open}/>}
     <div className="compact-grid">
       <section className="panel"><div className="panel-head"><div><h2>Review activity</h2><p>Receipts with open items</p></div><FileSearch size={18}/></div>
         {active.length ? <div className="activity-list">{active.slice(-5).reverse().map(row => <button className="activity" key={row.id} onClick={() => open(row.id)}>
-          <div><strong>{row.merchant || row.filename}</strong><small>{row.duplicates.length ? row.filename : row.date ?? row.filename}</small></div><Status row={row}/><ChevronRight size={15}/></button>)}</div> :
+          <div><strong>{row.merchant || row.filename}</strong><small>{row.duplicates.length ? row.filename : row.date ?? row.filename}</small></div>{row.inclusion === "verified" ? <span className="status status-warn">Tax review</span> : <Status row={row}/>}<ChevronRight size={15}/></button>)}</div> :
           <Empty title={snapshot.rows.length ? "Review is up to date" : "No receipts to review"} message={snapshot.rows.length ? "No in-period receipts are waiting for review." : "Upload source documents to see review items."}/>}
         <div className="panel-foot"><button className="text-button" onClick={goInbox}>Open inbox <ArrowRight size={15}/></button></div>
       </section>
-    <section className="panel"><div className="panel-head"><div><h2>Held out of spending</h2><p>Source records stay in the ledger</p></div></div>
-      <div className="kv"><button onClick={() => proof("excluded")}>Excluded duplicate records <strong>{snapshot.counts.excluded}</strong></button>
-        <button onClick={() => proof("possible_duplicate")}>Possible duplicates <strong>{snapshot.counts.possible_duplicate}</strong></button>
-        <button onClick={() => proof("payment_held")}>Payment or credit held <strong>{snapshot.counts.payment_held}</strong></button>
-        <button onClick={() => proof("processing")}>Processing <strong>{snapshot.counts.processing}</strong></button></div>
-    </section></div>
+      <section className="panel"><div className="panel-head"><div><h2>Recent transactions</h2><p>Latest verified source dates</p></div><ReceiptText size={18}/></div>
+        {recent.length ? <div className="activity-list">{recent.map(row => <button key={row.id} className="activity" onClick={() => open(row.id)}>
+          <div><strong>{row.merchant || row.filename}</strong><small>{row.date}</small></div><strong className="tabular">{currencyText(row.converted, snapshot.currency)}</strong><ChevronRight size={15}/>
+        </button>)}</div> : <Empty title="No verified transactions yet" message="Review a source document to see it here."/>}
+        <div className="panel-foot"><button className="text-button" onClick={() => proof("verified")}>View spending proof <ArrowRight size={15}/></button></div>
+      </section>
+    </div>
+    <div className="analytics-overview"><TrendChart snapshot={snapshot} drill={drill}/>
+      <section className="panel"><div className="panel-head"><div><h2>Top categories</h2><p>Verified purchases</p></div></div>
+        {snapshot.dashboard.categories.length ? <div className="kv">{snapshot.dashboard.categories.slice(0, 5).map(point =>
+          <button key={point.label} onClick={() => drill(point, "Category purchases")}><span className="category">{point.label}</span><strong>{currencyText(point.amount, snapshot.currency)}</strong></button>)}</div> :
+          <Empty title="No category totals yet" message="Verified purchases appear here."/>}
+      </section></div>
+    <div className="dashboard-links"><span>Verified refunds <strong>{currencyText(snapshot.totals.refunds, snapshot.currency)}</strong></span>
+      <button className="text-button" onClick={goInsights}>Explore insights <ArrowRight size={15}/></button></div>
+    <details className="panel overview-extra"><summary>Additional spending metrics</summary>
+      <DashboardMetrics snapshot={snapshot} proof={proof} drill={drill} goInbox={goInbox} more/>
+    </details>
     <section className="panel"><div className="panel-head"><div><h2>Trust Meter</h2><p>Recorded calls in this workspace</p></div><ChartNoAxesColumn size={18}/></div>
-      <div className="kv"><p>Extraction attempts <strong>{calls.filter(call => call.purpose === "extract").length}</strong></p>
+      <div className="kv">{snapshot.call_budget?.enabled && <>
+        <p>Daily workspace AI calls <strong>{snapshot.call_budget.used} / {snapshot.call_budget.cap}</strong></p>
+        <p>Budget status <strong>{snapshot.call_budget.service_limit_reached ? "Service cap reached" :
+          snapshot.call_budget.used >= snapshot.call_budget.cap ? "Workspace cap reached" : "Calls available · resets 00:00 UTC"}</strong></p>
+      </>}<p>Extraction attempts <strong>{calls.filter(call => call.purpose === "extract").length}</strong></p>
         <p>Targeted rereads <strong>{calls.filter(call => call.purpose === "verify").length}</strong></p>
         {!!calls.length && <p>Attempts after fallback or retry <strong>{calls.filter(call => call.fallback_reason).length}</strong></p>}
         {!!timedCalls.length && <p>Mean recorded call time <strong>{Math.round(timedCalls.reduce((sum, ms) => sum + ms, 0) / timedCalls.length).toLocaleString()} ms</strong></p>}
@@ -147,13 +166,16 @@ export function Overview({snapshot, proof, drill, open, goInbox, goInsights, dem
 }
 
 export function Reports({snapshot, proof, exportFile, busy}: {
-  snapshot: Snapshot; proof: (id: Inclusion) => void; exportFile: () => void; busy: boolean;
+  snapshot: Snapshot; proof: (id: Inclusion) => void; exportFile: (format: "csv" | "pdf") => void; busy: boolean;
 }) {
   return <div className="stack"><Totals snapshot={snapshot} proof={proof}/>
-    <section className="panel"><div className="panel-head"><div><h2>Expense ledger CSV</h2><p>One row per receipt, including held and unresolved records</p></div><ArrowDownToLine size={19}/></div>
+    <section className="panel"><div className="panel-head"><div><h2>Expense reports</h2><p>Verified activity, FX observations and held records</p></div><ArrowDownToLine size={19}/></div>
       <div className="report-content"><p>The report shows original and converted claims, separate verified and provisional contributions, historical FX dates, tax contributions by type, and inclusion decisions.</p>
         <dl><div><dt>Currency</dt><dd>{snapshot.currency}</dd></div><div><dt>Period</dt><dd>{snapshot.period_start || snapshot.period_end ? `${snapshot.period_start || "Earliest"} – ${snapshot.period_end || "Latest"}` : "All dates"}</dd></div><div><dt>Rows</dt><dd>{snapshot.rows.length}</dd></div></dl>
-        <button className="button primary" onClick={exportFile} disabled={busy}><ArrowDownToLine size={16}/>{busy ? "Preparing CSV…" : "Download CSV"}</button>
+        <div className="inline-actions">
+          <button className="button primary" onClick={() => exportFile("pdf")} disabled={busy}><ArrowDownToLine size={16}/> Download PDF</button>
+          <button className="button secondary" onClick={() => exportFile("csv")} disabled={busy}><ArrowDownToLine size={16}/> Download CSV</button>
+        </div>
       </div>
     </section><section className="panel fingerprint"><Fingerprint size={20}/><div><h2>Snapshot fingerprint</h2><code>{snapshot.fingerprint}</code><p>Compare this identifier across the ledger, proofs, assistant, and export to see whether they used the same data.</p></div></section>
   </div>;
