@@ -11,7 +11,7 @@ export type Candidate = { receipt_id: string; filename: string; reason: string; 
 export type Row = {
   id: string; filename: string; pages: number; revision: number; merchant: string | null;
   date: string | null; currency: string | null; total: string | null; tax: string | null; tax_evidence: string;
-  category: string | null; converted: string | null; inclusion: Inclusion; fx: Fx | null;
+  category: string | null; converted: string | null; inclusion: Inclusion; source_type?: string; fx: Fx | null;
   flags: string[]; duplicates: Candidate[];
   job: { id: string; state: string; progress: string; attempt: number; error: string | null };
 };
@@ -62,7 +62,7 @@ export type Receipt = Row & {
 export type Proof = Snapshot & { kind: Inclusion; stale: boolean; included: Row[]; other: Row[]; method: string };
 export type UploadResult = { name: string; receipt_id?: string; state?: string; error?: string };
 export type Answer = {
-  answer: string; interpretation: string; fingerprint: string;
+  answer: string; interpretation: string; fingerprint: string; navigation?: "reconciliation" | "groups"; group_id?: string;
   citations: { id: string; merchant: string; date: string | null; amount: string | null; rate: string | null; rate_date: string | null }[];
 };
 export type Ready = { status: string; ocr: boolean; ai_configured: boolean; mode: string };

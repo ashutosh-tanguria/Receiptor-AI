@@ -6,13 +6,13 @@ import re
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 from sqlalchemy import select
 
 from .db import PaymentDecision, PaymentImport, digest
-from .evidence import AMOUNT, SYMBOLS, good_line, parse_amount, simplify, source_date, source_payment_kind
+from .evidence import AMOUNT, SYMBOLS, good_line, parse_amount, simplify, source_date
 from .finance import rounded, units
 from .schema import StrictModel, exponent, number
 
@@ -28,7 +28,7 @@ AMOUNT_LABEL = re.compile(r"^(?:amount(?: paid)?|payment amount)\s*:?\s+", re.IG
 
 class CSVInput(StrictModel):
     filename: str = Field(min_length=1, max_length=160)
-    content: str = Field(min_length=1, max_length=28_000)
+    content: Annotated[str, StringConstraints(min_length=1, max_length=28_000, strip_whitespace=False)]
     columns: dict[
         Literal[
             "merchant", "date", "amount", "debit", "credit", "currency", "direction", "status", "reference"
@@ -65,6 +65,8 @@ def currency_in(text):
 
 def status_of(text):
     status = simplify(text)
+    if re.match(r"^refund (?:credited|received|successful|completed)\b", status):
+        return "refunded"
     return (
         one(
             name
@@ -136,6 +138,7 @@ def extract_record(lines, receipt_id, filename, *, history):
     states = []
     directions = []
     claims = []
+    currencies = []
     names = []
     loose_names = []
     for line in lines:
@@ -159,6 +162,8 @@ def extract_record(lines, receipt_id, filename, *, history):
             directions.append((direction, line))
         label = AMOUNT_LABEL.match(original)
         currency = currency_in(original)
+        if currency and re.match(r"^(?:currency|devise)\b", text):
+            currencies.append((currency, line))
         if label or currency and not day and not transfer and (history or not states or state == "unknown"):
             residual = original[label.end() :] if label else original
             tokens = AMOUNT.findall(residual)
@@ -172,10 +177,16 @@ def extract_record(lines, receipt_id, filename, *, history):
             loose_names.append((original, line))
     claim = one(value for value, _ in claims)
     currency, amount = claim or (None, None)
+    printed = one(value for value, _ in currencies)
+    if printed and currency and printed != currency:
+        currency = None
+    elif printed and currency is None and amount is not None and not (amount % units(printed)):
+        currency = printed
     name_candidates = names or loose_names
     refs_for_fields = {}
     for field, candidates in (
         ("amount", claims),
+        ("currency", currencies),
         ("date", dates),
         ("merchant", name_candidates),
         ("status", states),
@@ -205,9 +216,8 @@ def extract_record(lines, receipt_id, filename, *, history):
     )
 
 
-def extract_document(receipt, document):
+def extract_document(receipt, document, kind):
     lines = [line for line in receipt.evidence if good_line(line)]
-    kind = source_payment_kind(lines) or receipt.result.get("metadata", {}).get("document_kind")
     if kind == "payment" and lines:
         return [extract_record(lines, receipt.id, document.name, history=False)]
     if kind != "history":
@@ -332,7 +342,12 @@ def merchant_key(name):
 
 
 def matching_signals(record, expense):
-    if record["currency"] != expense["currency"] or not record["date"] or not expense["date"]:
+    if (
+        record["direction"] != expense["expected_direction"]
+        or record["currency"] != expense["currency"]
+        or not record["date"]
+        or not expense["date"]
+    ):
         return []
     days_apart = abs((date.fromisoformat(record["date"]) - date.fromisoformat(expense["date"])).days)
     if (
@@ -341,15 +356,14 @@ def matching_signals(record, expense):
         or merchant_key(record["merchant"]) != merchant_key(expense["merchant"])
     ):
         return []
-    if Decimal(record["amount"]) > Decimal(expense["total"]):
+    magnitude = abs(Decimal(expense["total"]))
+    if Decimal(record["amount"]) > magnitude:
         return []
     return [
         "Same merchant",
         "Same currency",
         "Same date" if days_apart == 0 else f"{days_apart} days apart",
-        "Exact amount"
-        if Decimal(record["amount"]) == Decimal(expense["total"])
-        else "Possible partial payment",
+        "Exact amount" if Decimal(record["amount"]) == magnitude else "Possible partial payment",
     ]
 
 
@@ -358,11 +372,13 @@ def reconciliation(session, workspace, raw_rows, ledger_rows, *, details):
     records = []
     for receipt, document, job in raw_rows:
         row = ledger_by_id[receipt.id]
-        if job.state in ("queued", "processing") or any(
-            candidate["reason"] == "exact" for candidate in row["duplicates"]
+        if (
+            row["document_kind"] not in ("payment", "history")
+            or job.state in ("queued", "processing")
+            or any(candidate["reason"] == "exact" for candidate in row["duplicates"])
         ):
             continue
-        records.extend(extract_document(receipt, document))
+        records.extend(extract_document(receipt, document, row["document_kind"]))
     for batch in session.scalars(
         select(PaymentImport)
         .where(PaymentImport.workspace_id == workspace.id)
@@ -390,22 +406,30 @@ def reconciliation(session, workspace, raw_rows, ledger_rows, *, details):
         elif event.action == "restore":
             rejects.discard(pair)
     for row in ledger_rows:
-        if (
-            row["inclusion"] in ("verified", "outside_period")
-            and row["financial_ready"]
-            and row["document_kind"] in ("receipt", "invoice")
-            and (number(row["total"]) or 0) > 0
-        ):
+        total = number(row["total"]) or 0
+        direction = (
+            "incoming"
+            if row["document_kind"] == "refund" and total < 0
+            else "outgoing"
+            if row["document_kind"] in ("receipt", "invoice") and total > 0
+            else None
+        )
+        if row["inclusion"] in ("verified", "outside_period") and row["financial_ready"] and direction:
             expenses[row["id"]] = {
                 **{key: row[key] for key in ("id", "date", "merchant", "currency", "total", "inclusion")},
                 "signature": expense_signature(row),
+                "expected_direction": direction,
             }
     buckets = defaultdict(list)
     by_reference = defaultdict(set)
     for record in records:
         key = payment_key(record)
         buckets[key].append(record)
-        if record["reference_key"] and not record["issues"] and record["status"] == "successful":
+        if (
+            record["reference_key"]
+            and not record["issues"]
+            and record["status"] in ("successful", "refunded")
+        ):
             by_reference[record["reference_key"]].add(key)
     payments, allocation = [], defaultdict(Decimal)
     for key, sources in buckets.items():
@@ -415,8 +439,8 @@ def reconciliation(session, workspace, raw_rows, ledger_rows, *, details):
         eligible = (
             not ref_conflict
             and not primary["issues"]
-            and primary["status"] == "successful"
-            and primary["direction"] == "outgoing"
+            and (primary["status"], primary["direction"])
+            in (("successful", "outgoing"), ("refunded", "incoming"))
         )
         matched = expenses.get(linked["receipt_id"]) if linked else None
         active = eligible and matched and linked["signature"] == matched["signature"]
@@ -457,7 +481,7 @@ def reconciliation(session, workspace, raw_rows, ledger_rows, *, details):
     for expense in expenses.values():
         paid = allocation[expense["id"]]
         expense["paid"] = rounded(paid, expense["currency"])
-        expense["due"] = rounded(max(Decimal(expense["total"]) - paid, Decimal(0)), expense["currency"])
+        expense["due"] = rounded(max(abs(Decimal(expense["total"])) - paid, Decimal(0)), expense["currency"])
         expense["payment_state"] = (
             "reconciled" if Decimal(expense["due"]) == 0 else "partial" if paid else "unconfirmed"
         )

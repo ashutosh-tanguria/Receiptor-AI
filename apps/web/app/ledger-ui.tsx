@@ -1,8 +1,8 @@
 "use client";
 
-import { ArrowDownToLine, Camera, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronRight, FileSearch, FileText, Fingerprint, ReceiptText, Search, Upload } from "lucide-react";
+import { ArrowDownToLine, Camera, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronRight, FileSearch, FileText, Fingerprint, ReceiptText, Search, Share2, Upload } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
-import { categories, currencyText, processingMessage, stages, statusLabels, type Inclusion, type Point, type Proof, type Row, type Snapshot, type UploadResult } from "./domain";
+import { categories, currencies, currencyText, processingMessage, stages, statusLabels, type Inclusion, type Point, type Proof, type Row, type Snapshot, type UploadResult } from "./domain";
 import { Dialog, Empty, Notice, Spinner, Status } from "./ui";
 import { CategoryChart, DashboardMetrics, TrendChart } from "./analytics";
 
@@ -26,11 +26,48 @@ export function UploadBox({upload, demo, busy}: {upload: (files: File[]) => void
   </div>;
 }
 
-export function Inbox({rows, upload, busy, demo, outcomes, open}: {
-  rows: Row[]; upload: (files: File[]) => void; busy: boolean; demo: boolean; outcomes: UploadResult[]; open: (id: string) => void;
+type ManualEntry = {request_key: string; merchant: string; date: string; currency: string; total: string; tax: string | null; category: string | null};
+
+function ManualForm({currency, busy, save}: {currency: string; busy: boolean; save:(entry:ManualEntry) => Promise<boolean>}) {
+  const [merchant, setMerchant] = useState("");
+  const [date, setDate] = useState(() => new Date().toLocaleDateString("sv-SE"));
+  const [code, setCode] = useState(currency);
+  const [total, setTotal] = useState("");
+  const [tax, setTax] = useState("");
+  const [category, setCategory] = useState("");
+  const [key, setKey] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const request_key = key || crypto.randomUUID();
+    setKey(request_key);
+    if (await save({request_key,merchant,date,currency:code,total,tax:tax || null,category:category || null})) {
+      setMerchant("");setTotal("");setTax("");setKey("");
+    }
+  }
+
+  return <details className="panel import-panel"><summary><ReceiptText size={19}/> Add a manual expense</summary>
+    <form className="extension-body stack" onSubmit={event => void submit(event)} onChange={() => setKey("")}>
+      <p>Enter an expense you can confirm. Leave tax blank if the amount is unknown.</p>
+      <div className="extension-fields">
+        <label>Merchant<input required maxLength={120} value={merchant} onChange={event => setMerchant(event.target.value)}/></label>
+        <label>Expense date<input required type="date" value={date} onChange={event => setDate(event.target.value)}/></label>
+        <label>Currency<select value={code} onChange={event => setCode(event.target.value)}>{currencies.map(value => <option key={value}>{value}</option>)}</select></label>
+        <label>Total<input required inputMode="decimal" value={total} onChange={event => setTotal(event.target.value)}/></label>
+        <label>Tax<input inputMode="decimal" value={tax} onChange={event => setTax(event.target.value)}/></label>
+        <label>Category<select value={category} onChange={event => setCategory(event.target.value)}><option value="">Uncategorized</option>
+          {categories.map(value => <option key={value}>{value}</option>)}</select></label>
+      </div><div><button className="button primary" disabled={busy}>Record expense</button></div>
+    </form>
+  </details>;
+}
+
+export function Inbox({rows, upload, busy, demo, outcomes, open, currency, manual}: {
+  rows: Row[]; upload: (files: File[]) => void; busy: boolean; demo: boolean; outcomes: UploadResult[]; open: (id: string) => void; currency: string; manual: (entry: ManualEntry) => Promise<boolean>;
 }) {
   return <div className="stack">
     <UploadBox upload={upload} busy={busy} demo={demo}/>
+    {!demo && <ManualForm currency={currency} busy={busy} save={manual}/>}
     {!!outcomes.filter(file => file.error).length && <Notice>
       {outcomes.filter(file => file.error).map((file, index) => <div key={index}><strong>{file.name}</strong> — {file.error}</div>)}
     </Notice>}
@@ -38,7 +75,7 @@ export function Inbox({rows, upload, busy, demo, outcomes, open}: {
       {rows.length ? <div className="table-scroll"><table className="data-table"><thead><tr>
         <th>Document</th><th>Progress</th><th>Status</th><th><span className="visually-hidden">Open</span></th>
       </tr></thead><tbody>{[...rows].reverse().map(row => <tr key={row.id}>
-        <td><button className="file-link" onClick={() => open(row.id)}><FileText size={17}/><span>{row.filename}<small>{row.pages} {row.pages === 1 ? "page" : "pages"}</small></span></button></td>
+        <td><button className="file-link" onClick={() => open(row.id)}><FileText size={17}/><span>{row.filename}<small>{row.source_type === "manual" ? "User entry" : `${row.pages} ${row.pages === 1 ? "page" : "pages"}`}</small></span></button></td>
         <td><span className="table-quiet">{row.job.error ? processingMessage(row.job.error) : stages[row.job.progress] || row.job.progress}</span></td>
         <td><Status row={row}/></td><td><button className="icon-button" onClick={() => open(row.id)} aria-label={`Open ${row.filename}`}><ChevronRight size={17}/></button></td>
       </tr>)}</tbody></table></div> : <Empty title="Your inbox is empty" message="Once you upload documents, you can track each file here."/>}
@@ -162,9 +199,31 @@ export function Overview({snapshot, proof, drill, open, goInbox, goInsights, goR
   </div>;
 }
 
-export function Reports({snapshot, proof, exportFile, busy}: {
-  snapshot: Snapshot; proof: (id: Inclusion) => void; exportFile: (format: "csv" | "pdf") => void; busy: boolean;
+export function Reports({snapshot, proof, exportFile, loadShare, busy}: {
+  snapshot: Snapshot; proof: (id: Inclusion) => void; exportFile: (format: "csv" | "pdf") => void; loadShare: () => Promise<Blob>; busy: boolean;
 }) {
+  const [prepared, setPrepared] = useState<{file: File; fingerprint: string}>();
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState("");
+  const shareable = typeof navigator !== "undefined" && typeof navigator.share === "function" &&
+    typeof navigator.canShare === "function" && navigator.canShare({files: [new File([""], "receiptor-ledger.pdf", {type:"application/pdf"})]});
+
+  async function share() {
+    setSharing(true); setShareError("");
+    try {
+      if (prepared?.fingerprint === snapshot.fingerprint) {
+        await navigator.share({files:[prepared.file], title:"Receiptor expense report"});
+        setPrepared(undefined);
+      } else {
+        const file = new File([await loadShare()], "receiptor-ledger.pdf", {type:"application/pdf"});
+        if (!navigator.canShare({files:[file]})) throw new Error("This browser cannot share the PDF. Download the report instead.");
+        setPrepared({file,fingerprint:snapshot.fingerprint});
+      }
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) setShareError(err instanceof Error ? err.message : "The PDF could not be shared.");
+    } finally {setSharing(false);}
+  }
+
   return <div className="stack"><Totals snapshot={snapshot} proof={proof}/>
     <section className="panel"><div className="panel-head"><div><h2>Expense reports</h2><p>Verified activity, FX observations and held records</p></div><ArrowDownToLine size={19}/></div>
       <div className="report-content"><p>The report shows original and converted claims, separate verified and provisional contributions, historical FX dates, tax contributions by type, and inclusion decisions.</p>
@@ -172,7 +231,10 @@ export function Reports({snapshot, proof, exportFile, busy}: {
         <div className="inline-actions">
           <button className="button primary" onClick={() => exportFile("pdf")} disabled={busy}><ArrowDownToLine size={16}/> Download PDF</button>
           <button className="button secondary" onClick={() => exportFile("csv")} disabled={busy}><ArrowDownToLine size={16}/> Download CSV</button>
+          {shareable && <button className="button secondary" onClick={() => void share()} disabled={busy || sharing}><Share2 size={16}/>
+            {prepared?.fingerprint === snapshot.fingerprint ? "Open share menu" : "Prepare PDF to share"}</button>}
         </div>
+        {shareError && <Notice>{shareError}</Notice>}
       </div>
     </section><section className="panel fingerprint"><Fingerprint size={20}/><div><h2>Snapshot fingerprint</h2><code>{snapshot.fingerprint}</code><p>Compare this identifier across the ledger, proofs, assistant, and export to see whether they used the same data.</p></div></section>
   </div>;

@@ -152,6 +152,16 @@ class WorkspaceUpdate(WorkspaceInput):
     revision: int = Field(ge=0)
 
 
+class ManualExpense(StrictModel):
+    request_key: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    merchant: str = Field(min_length=1, max_length=120)
+    date: str = Field(min_length=10, max_length=10)
+    currency: str = Field(min_length=3, max_length=3)
+    total: str = Field(min_length=1, max_length=22)
+    category: str | None = Field(None, max_length=32)
+    tax: str | None = Field(None, max_length=22)
+
+
 class TaxEdit(StrictModel):
     amount: str | None
     rate: str | None

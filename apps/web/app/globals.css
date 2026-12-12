@@ -679,3 +679,14 @@ button.financial-metric:hover { background: var(--accent-soft); }
 .link-editor { border-top: 1px solid var(--line-light); padding-top: 10px; }
 .link-editor select { max-width: 500px; }
 .dashboard-links { flex-wrap: wrap; gap: 10px; }
+.group-metrics, .split-preview-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; background: var(--line); }
+.group-metrics > div, .split-preview-grid > div { background: var(--surface); padding: 12px; display: grid; gap: 5px; min-width: 0; }
+.group-metrics > div:first-child { background: var(--accent-soft); }
+.group-metrics span, .split-preview-grid span, .data-table small { color: var(--muted); font-size: 11px; display: block; }
+.group-metrics strong { font-size: clamp(12px, 2vw, 23px); overflow-wrap: anywhere; }
+.split-preview { padding: 14px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 10px; background: var(--accent-soft); }
+.split-preview-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,120px),1fr)); }
+.allocation-table { min-width: 365px; }
+.allocation-table input:not([type="checkbox"]) { width: min(104px,100%); min-width: 57px; padding: 4px 7px; }
+.capture-instructions { padding-left: 18px; list-style: decimal; color: var(--text); display: grid; gap: 5px; }
+.split-editor { scroll-margin-top: 12px; }

@@ -3,6 +3,7 @@ services:
     name: receiptor-api
     runtime: docker
     plan: free
+    autoDeployTrigger: off
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     healthCheckPath: /health

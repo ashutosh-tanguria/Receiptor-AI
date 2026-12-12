@@ -1,3 +1,4 @@
+import json
 import secrets
 import threading
 import time
@@ -27,6 +28,7 @@ from .db import (
     Job,
     PaymentDecision,
     PaymentImport,
+    PaymentImportSource,
     Preview,
     Receipt,
     SourceBlob,
@@ -37,15 +39,19 @@ from .db import (
 )
 from .documents import clean_filename, ocr_installed
 from .evidence import field_status
-from .finance import finance, financial_view
+from .finance import finance, financial_view, units
+from .financial_queries import extended_answer
 from .fx import RETRY_DELAYS, fx_key
+from .group_routes import register_group_routes
 from .ledger import duplicate_candidates, make_snapshot, needed_rate, render_csv, rows_for
 from .payments import CSVInput, ReconcileInput, csv_payment_rows, public_reconciliation, visible_record
 from .providers import ProviderPool
 from .reports import render_pdf
 from .schema import (
+    FIELDS,
     Correction,
     DuplicateDecision,
+    ManualExpense,
     QueryPlan,
     Question,
     TaxEdit,
@@ -56,6 +62,8 @@ from .schema import (
 )
 from .service import Service, configured_demo_files, make_preview
 from .storage import PrivateStorage, StorageUnavailable
+from .telegram import TelegramTransport, telegram_ready
+from .telegram_routes import register_telegram_routes
 
 Auth = Annotated[str | None, Header(alias="Authorization")]
 
@@ -112,6 +120,10 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
     db = Database(config)
     service = Service(config, db, ProviderPool(config, db), PrivateStorage(config))
 
+    transport = None
+    if telegram_ready(config) and config.telegram_mode == "webhook":
+        transport = TelegramTransport(config.telegram_bot_token.get_secret_value())
+
     @asynccontextmanager
     async def lifespan(_):
         db.migrate()
@@ -125,6 +137,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             service.wake.set()
             if start_worker:
                 worker.join(timeout=2)
+            if transport is not None:
+                transport.http.close()
 
     api = FastAPI(
         title="Receiptor AI",
@@ -135,6 +149,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
         openapi_url=None if config.public_mode else "/openapi.json",
     )
     api.state.service = service
+    api.state.get_telegram_transport = lambda: transport
     api.add_middleware(
         CORSMiddleware,
         allow_origins=[config.frontend_origin],
@@ -349,6 +364,63 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 "error": job.error,
             }
 
+    @api.post("/api/workspaces/{workspace_id}/expenses/manual", status_code=201)
+    def manual_expense(workspace_id: str, body: ManualExpense, request: Request, authorization: Auth = None):
+        values = {
+            key: normalize(key, value) for key, value in body.model_dump(exclude={"request_key"}).items()
+        }
+        amount, tax, currency = number(values["total"]), number(values["tax"]), values["currency"]
+        if (
+            not all(values[key] for key in ("merchant", "date", "currency", "total"))
+            or not amount
+            or amount < 0
+        ):
+            error(422, "invalid_expense", "Enter the merchant, date, currency and a positive expense amount")
+        invalid_tax = body.tax is not None and (
+            tax is None or tax < 0 or tax > amount or tax % units(currency)
+        )
+        if (
+            amount % units(currency)
+            or invalid_tax
+            or body.category is not None
+            and values["category"] is None
+        ):
+            error(422, "invalid_expense", "Check the currency precision, category and optional tax")
+        fields = {
+            key: field_status(
+                values[key], "high", "confirmed", "Entered by workspace user", source_kind="human", revision=1
+            )
+            if values.get(key) is not None
+            else field_status()
+            for key in FIELDS
+        }
+        metadata = {"document_kind": "receipt", "total_kind": "total", "line_items": []}
+        result = {
+            **finance(fields, metadata),
+            "metadata": metadata,
+            "source": "manual",
+            "human_reviewed": True,
+        }
+        record = json.dumps(
+            {"type": "user_entered_expense", "entry_id": body.request_key, **values}, ensure_ascii=False
+        ).encode()
+        with db.session(write=True) as session:
+            workspace = owner(session, authorization, workspace_id, write=True)
+            if workspace.demo:
+                error(403, "demo_read_only_uploads", "Open a standard workspace to record an expense")
+            throttle(session, request, "uploads", 25)
+            saved = service.enqueue(
+                session,
+                workspace,
+                [("Manual expense.json", record)],
+                body.request_key,
+                manual=(fields, result),
+            )[0]
+            if saved.get("error"):
+                error(409, "expense_not_saved", saved["error"])
+        service.wake.set()
+        return saved
+
     @api.get("/api/workspaces/{workspace_id}/reconciliation")
     def get_reconciliation(workspace_id: str, authorization: Auth = None):
         with db.session() as session:
@@ -363,7 +435,10 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             workspace = owner(session, authorization, workspace_id, write=not body.preview)
             if workspace.demo:
                 error(403, "demo_read_only_uploads", "Open a standard workspace to import transactions")
-            fingerprint = digest(body.content.lstrip("\ufeff"))
+            original = body.content.encode()
+            if len(original) > 28_000:
+                error(413, "import_too_large", "Choose a UTF-8 CSV under 28 KB")
+            fingerprint = digest(body.content.lstrip("\ufeff").replace("\r\n", "\n").rstrip("\n"))
             existing = session.scalar(
                 select(PaymentImport).where(
                     PaymentImport.workspace_id == workspace.id, PaymentImport.sha256 == fingerprint
@@ -382,13 +457,16 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 if count >= 30:
                     error(409, "import_limit", "This workspace has reached its transaction import limit")
                 filename = clean_filename(body.filename)
+                batch = PaymentImport(
+                    workspace_id=workspace.id, filename=filename, sha256=fingerprint, rows=[]
+                )
+                session.add(batch)
+                session.flush()
                 for record in records:
                     record["filename"] = filename
-                session.add(
-                    PaymentImport(
-                        workspace_id=workspace.id, filename=filename, sha256=fingerprint, rows=records
-                    )
-                )
+                    record["import_id"] = batch.id
+                batch.rows = [dict(record) for record in records]
+                session.add(PaymentImportSource(import_id=batch.id, data=original))
             return {
                 "columns": headers,
                 "mapping": mapping,
@@ -399,6 +477,22 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 "duplicate": existing is not None,
                 "committed": not body.preview,
             }
+
+    @api.get("/api/workspaces/{workspace_id}/payments/import/{import_id}/source")
+    def payment_import_source(workspace_id: str, import_id: str, authorization: Auth = None):
+        with db.session() as session:
+            workspace = owner(session, authorization, workspace_id)
+            batch = scoped(session, PaymentImport, import_id, workspace)
+            source = session.get(PaymentImportSource, batch.id)
+            if source is None:
+                error(404, "not_found", "Original CSV content is unavailable")
+            return Response(
+                source.data,
+                media_type="text/plain",
+                headers={
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{quote(batch.filename + '.txt', safe='')}"
+                },
+            )
 
     @api.post("/api/workspaces/{workspace_id}/reconciliation")
     def decide_payment(workspace_id: str, body: ReconcileInput, authorization: Auth = None):
@@ -420,12 +514,13 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 if (
                     payment["state"] != "unmatched"
                     or payment["currency"] != expense["currency"]
+                    or payment["direction"] != expense["expected_direction"]
                     or number(payment["amount"]) > number(expense["due"])
                 ):
                     error(
                         409,
                         "payment_conflict",
-                        "Select an unlinked completed debit within the expense balance and currency",
+                        "Select an unlinked payment or refund in the same currency and within the open balance",
                     )
             elif not any(
                 item["receipt_id"] == expense["id"] and item["rejected"] == (body.action == "restore")
@@ -752,6 +847,9 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
     def query(workspace_id: str, body: Question, authorization: Auth = None):
         with db.session() as session:
             workspace = owner(session, authorization, workspace_id)
+            extension = extended_answer(session, workspace, body.question)
+            if extension is not None:
+                return extension
         plan = None
         if not workspace.demo:
             plan, _ = service.providers.generate(
@@ -787,6 +885,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             },
         )
 
+    register_group_routes(api, db, owner, scoped, error)
+    register_telegram_routes(api, service, owner, error)
     return api
 
 

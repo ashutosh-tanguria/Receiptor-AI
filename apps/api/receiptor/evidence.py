@@ -179,14 +179,18 @@ def source_payment_kind(lines: list[dict]) -> str | None:
         return "history"
     if any(ORDER_HEADING.match(line) for line in text):
         return "order_confirmation"
-    payment_heading = any(PAYMENT_HEADING.fullmatch(line) or line == "payment confirmation" for line in text)
+    payment_heading = any(PAYMENT_HEADING.match(line) for line in text)
     reference = any(re.match(r"^(?:upi transaction id|utr|transaction id)\b", line) for line in text)
     transfer = any(
         re.match(r"^(?:paid to|received from|sent to|payment (?:successful|failed|pending))\b", line)
         for line in text
     )
     invoice = any(re.match(r"^(?:tax invoice|invoice (?:no|number)|gstin|subtotal)\b", line) for line in text)
-    if not invoice and (payment_heading or reference and transfer):
+    refund_notice = any(
+        re.match(r"^refund (?:confirmation|processed|credited|received|successful|completed)\b", line)
+        for line in text
+    )
+    if not invoice and (payment_heading or refund_notice or reference and transfer):
         return "payment"
     return None
 

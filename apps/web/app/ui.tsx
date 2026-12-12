@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeftRight, ArrowRight, ArrowUpRight, Check, CircleAlert, FileDown, FileText, Layers3, LoaderCircle, ScanLine, ShieldCheck, X } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, ArrowUpRight, Check, CircleAlert, FileDown, FileText, GitCompareArrows, Layers3, LoaderCircle, ScanLine, ShieldCheck, Smartphone, UsersRound, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { statusLabels, type Row } from "./domain";
 
@@ -62,8 +62,8 @@ export function Dialog({title, children, onClose, wide = false}: {
   </dialog>;
 }
 
-export function Landing({onStart, waiting, error, hydrating = false}: {
-  onStart: (demo: boolean) => void; waiting: boolean; error: string; hydrating?: boolean;
+export function Landing({onStart, waiting, error, hydrating = false, sharedInfo}: {
+  onStart: (demo: boolean) => void; waiting: boolean; error: string; hydrating?: boolean; sharedInfo?: string;
 }) {
   const [example, setExample] = useState("Verify");
   return <main className="landing">
@@ -79,6 +79,7 @@ export function Landing({onStart, waiting, error, hydrating = false}: {
         </div>
         {waiting && <Spinner label="Connecting to the receipt service. The first connection may take a minute."/>}
         {error && <Notice>{error}</Notice>}
+        {sharedInfo && <Notice tone="note">{sharedInfo}</Notice>}
         <p className="privacy-copy">Use synthetic or permitted sample documents. Configured AI providers may process workspace uploads.</p>
       </section>
       <section className="hero-board" aria-label="Interactive expense example">
@@ -107,8 +108,14 @@ export function Landing({onStart, waiting, error, hydrating = false}: {
       <div className="workflow-steps">
         <article><ScanLine size={25}/><h3>Capture a batch</h3><p>Upload receipt images and PDFs together, or use your phone camera to add a receipt.</p></article>
         <article><ShieldCheck size={25}/><h3>Review the evidence</h3><p>Inspect the matching source region, correct uncertain values and check the historical exchange rate.</p></article>
+        <article><GitCompareArrows size={25}/><h3>Match payment evidence</h3><p>Compare receipts with posted debits from screenshots and mapped CSV imports. Confirm which records belong to the same expense.</p></article>
+        <article><UsersRound size={25}/><h3>Share the cost</h3><p>Assign verified bills to a group, track multiple payers and record partial settlements.</p></article>
+        <article><Smartphone size={25}/><h3>Capture on your phone</h3><p>Use the camera or share menu when supported. With a configured bot, send receipts from a paired private Telegram chat.</p></article>
         <article><FileDown size={25}/><h3>Ask and export</h3><p>Follow citations in spending answers and download a PDF or CSV from the same reporting snapshot.</p></article>
       </div>
+    </section>
+    <section className="landing-workflows" aria-label="Verification evidence"><h2>How we test extraction</h2>
+      <p>In an 11-document synthetic benchmark, live Gemini matched 46 of 48 labeled fields. Source evidence, review decisions and call counts are documented in the <a href="https://github.com/ashutosh-tanguria/edvince-hackathon/tree/main/docs/evidence">public test evidence</a>.</p>
     </section>
     <section id="privacy" className="landing-final"><h2>Review your first expense</h2>
       <p>Workspace files and reports require your guest access token. Configured AI providers may process uploaded documents. Use synthetic or permitted samples.</p>

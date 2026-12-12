@@ -2,12 +2,14 @@
 
 import {
   ArrowDownToLine, ArrowRight, ArrowUpRight, CalendarDays, ChartNoAxesColumn, ChartPie, ChevronDown, CircleHelp, FileSearch, FolderOpen, GitCompareArrows, Inbox as InboxIcon,
-  LayoutList, Menu, MessageSquareText, Plus, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, Upload, X,
+  LayoutList, Menu, Smartphone, MessageSquareText, Plus, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, Upload, UsersRound, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
-import { ApiError, currencies, download, json, type Answer, type Inclusion, type Point, type Proof, type Ready, type Receipt, type Snapshot, type TaxEdit, type UploadResult, type Workspace } from "./domain";
+import { api, ApiError, currencies, download, json, type Answer, type Inclusion, type Point, type Proof, type Ready, type Receipt, type Snapshot, type TaxEdit, type UploadResult, type Workspace } from "./domain";
 import { Insights, ReceiptDrill } from "./analytics";
 import { Inbox, Ledger, Overview, ProofDrawer, QueryForm, Reports } from "./ledger-ui";
+import { Capture, SharedFile, useCapture } from "./capture";
+import { Groups } from "./groups";
 import { Reconciliation } from "./reconciliation";
 import { Studio } from "./studio";
 import { ReceiptIllustration, Brand, Dialog, Landing, Notice, Spinner } from "./ui";
@@ -18,9 +20,11 @@ const sections = [
   {id: "inbox", label: "Inbox", icon: InboxIcon, description: "Upload originals and track each document through processing."},
   {id: "studio", label: "Verification Studio", icon: FileSearch, description: "Compare extracted fields with their source and resolve open items."},
   {id: "reconciliation", label: "Reconciliation", icon: GitCompareArrows, description: "Match payment confirmations and bank rows to the expenses they support."},
+  {id: "groups", label: "Shared expenses", icon: UsersRound, description: "Split verified bills, track who paid and record settlements."},
   {id: "ledger", label: "Expense ledger", icon: LayoutList, description: "Review original claims and amounts in your reporting currency."},
   {id: "insights", label: "Insights", icon: ChartNoAxesColumn, description: "Explore merchants, tax coverage, monthly spending and currencies."},
   {id: "assistant", label: "Assistant", icon: MessageSquareText, description: "Ask about spending and follow the answer back to receipts."},
+  {id: "capture", label: "Capture", icon: Smartphone, description: "Bring receipts into your workspace from your phone or Telegram."},
   {id: "reports", label: "Reports", icon: ArrowDownToLine, description: "Export the current expense snapshot."},
 ] as const;
 type Section = typeof sections[number]["id"];
@@ -94,21 +98,22 @@ function ReportingScope({workspace, busy, save}: {workspace: Workspace; busy: bo
   </form>;
 }
 
-function Conversation({send, history, busy, open}: {
-  send: (question: string) => void; history: {question: string; answer: Answer}[]; busy: boolean; open: (id: string) => void;
+function Conversation({send, history, busy, open, navigate}: {
+  send: (question: string) => void; history: {question: string; answer: Answer}[]; busy: boolean; open: (id: string) => void; navigate: (section:"reconciliation"|"groups", group?:string) => void;
 }) {
   return <section className="panel conversation">
     <div className="panel-head"><div className="file-heading"><span className="tool-icon"><MessageSquareText size={18}/></span>
       <div><h2>Spending assistant</h2><p>Answers use the current ledger snapshot.</p></div></div></div>
     <div className="messages" aria-live="polite">
       {!history.length && <div className="assistant-empty"><h3>What would you like to check?</h3><p>Start with a category, verified total, or receipts that need review.</p>
-        <div className="suggestions">{["How much did I spend on food?", "How much did I spend on travel?", "Show receipts that need review", "Show historical FX"].map(question =>
+        <div className="suggestions">{["How much did I spend on food?", "How much did I spend on travel?", "Show receipts that need review", "Show historical FX", "Show unmatched payments", "Show group balances"].map(question =>
           <button className="button secondary small" disabled={busy} key={question} onClick={() => send(question)}>{question} <ArrowUpRight size={13}/></button>)}</div></div>}
       {history.map(({question, answer}, index) => <article key={index} className="chat-turn">
         <p className="chat-question">{question}</p>
         <div className="chat-answer"><p>{answer.answer}</p>
           {!!answer.citations.length && <div className="citation-grid">{answer.citations.map(cite => <button key={cite.id} className="citation" onClick={() => open(cite.id)}>
             <span>{cite.merchant}</span><small>{cite.date || "Date unknown"}{cite.rate_date ? ` · FX ${cite.rate} on ${cite.rate_date}` : ""}</small><ArrowUpRight size={14}/></button>)}</div>}
+          {answer.navigation && <button className="text-button" onClick={() => navigate(answer.navigation!, answer.group_id)}>{answer.navigation === "groups" ? "Open group balances" : "Open reconciliation"} <ArrowUpRight size={14}/></button>}
           <small className="answer-meta">{answer.interpretation === "provider" ? "AI-interpreted question" : "Local query interpreter"} · Snapshot {answer.fingerprint.slice(0,12)}</small>
         </div>
       </article>)}
@@ -119,6 +124,7 @@ function Conversation({send, history, busy, open}: {
 }
 
 function App() {
+  const capture = useCapture();
   const [work, setWork] = useState<Workspace | null>(readWorkspace);
   const [theme, setTheme] = useState<Theme>(() => {
     try { return localStorage.getItem("receiptor-theme") === "dark" ? "dark" : "light"; }
@@ -145,6 +151,7 @@ function App() {
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState("");
   const [category, setCategory] = useState("");
+  const [answerGroup, setAnswerGroup] = useState<string>();
   const [history, setHistory] = useState<{question:string; answer:Answer}[]>([]);
   const activeReceipt = useRef("");
   const refreshSequence = useRef(0);
@@ -185,6 +192,7 @@ function App() {
   }, [workId, token, refresh]);
 
   const processing = Boolean(snapshot?.counts.processing);
+  const waitingForFx = Boolean(snapshot?.counts.fx_pending);
   useEffect(() => {
     if (!workId || !token) return;
     const stored = {id: workId, token} as Workspace;
@@ -203,20 +211,20 @@ function App() {
       inFlight = false;
       failures = data ? 0 : failures + 1;
       schedule(failures ? Math.min(60_000, 3000 * 2 ** Math.min(failures, 5)) :
-        data?.counts.processing ? 2300 : 45_000);
+        data?.counts.processing ? 2300 : data?.counts.fx_pending ? 10_000 : 45_000);
     }
     function visibility() {
       if (document.hidden) window.clearTimeout(timer);
       else void poll();
     }
-    schedule(processing ? 1800 : 45_000);
+    schedule(processing ? 1800 : waitingForFx ? 10_000 : 45_000);
     document.addEventListener("visibilitychange", visibility);
     return () => {
       active = false;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [workId, token, processing, refresh]);
+  }, [workId, token, processing, waitingForFx, refresh]);
 
   async function start(demo: boolean) {
     setLoading(true); setNotice(""); setSuccess("");
@@ -226,7 +234,7 @@ function App() {
       });
       sessionGeneration.current++; activeReceipt.current = ""; setWork(next); saveWorkspace(next);
       setSnapshot(null); setSection("overview"); setModal(null); setOutcomes([]); setReceipt(null);
-      setHistory([]); setCategory(""); setProof(null);
+      setHistory([]); setAnswerGroup(undefined); setCategory(""); setProof(null);
     } catch (err) { setNotice(readableError(err)); }
     finally { setLoading(false); }
   }
@@ -276,7 +284,8 @@ function App() {
       const accepted = result.files.filter(file => file.receipt_id).length;
       if (accepted) setSuccess(`${accepted} ${accepted === 1 ? "receipt queued" : "receipts queued"}.`);
       await refresh(work);
-    } catch (err) { setNotice(readableError(err)); }
+      return accepted > 0;
+    } catch (err) { setNotice(readableError(err)); return false; }
     finally { setBusy(false); }
   }
 
@@ -349,7 +358,7 @@ function App() {
     });
   }
 
-  if (!work) return <Landing onStart={demo => void start(demo)} waiting={loading} error={notice}/>;
+  if (!work) return <Landing sharedInfo={capture.shared ? "A shared receipt is ready. Start a workspace to review and upload it." : capture.shareError || (capture.offline ? "You’re offline. Reconnect to open a workspace." : "")} onStart={demo => void start(demo)} waiting={loading} error={notice}/>;
   const mode = work.demo ? "Synthetic demo · OCR" : backend?.ai_configured ? "AI routes configured" : backend ? "Local OCR" : "Connecting";
   const pending = snapshot?.counts.processing ?? 0;
   const open = (id: string, evidence?: string) => {setFocusEvidence(evidence); void loadReceipt(id);};
@@ -384,21 +393,37 @@ function App() {
             <button className="button primary" onClick={() => go("inbox")}><Upload size={16}/> Upload receipts</button>)}</div>
         {["overview", "ledger", "insights", "reports", "assistant"].includes(section) &&
           <ReportingScope key={`${work.id}:${work.revision}`} workspace={work} busy={busy} save={savePreferences}/>}
+        {capture.offline && <Notice tone="note">You’re offline. Reconnect to upload, review or export.</Notice>}
+        {capture.shareError && <Notice>{capture.shareError} <button className="text-button" onClick={capture.dismissShared}>Dismiss</button></Notice>}
+        {capture.shared && !work.demo && <SharedFile file={capture.shared} dismiss={capture.dismissShared} offline={capture.offline} waiting={busy}
+          submit={() => {const file = capture.shared; if (file) {go("inbox"); void upload([file]).then(ok => {if (ok) capture.dismissShared();});}}}/>}
         {notice && <Notice>{notice} <button className="text-button" onClick={refreshPage}>Refresh workspace</button></Notice>}
         {success && <Notice tone="success">{success}</Notice>}
         {pending > 0 && <div className="live-strip"><Spinner label={`${pending} ${pending === 1 ? "receipt" : "receipts"} processing`}/></div>}
         {!snapshot ? <Spinner label="Connecting to the receipt service…"/> :
           section === "overview" ? <Overview snapshot={snapshot} demo={work.demo} proof={id => void showProof(id)} drill={drill} open={open} goInbox={() => go("inbox")} goInsights={() => go("insights")} goReconcile={() => go("reconciliation")}/> :
-          section === "inbox" ? <Inbox rows={snapshot.rows} upload={files => void upload(files)} busy={busy} demo={work.demo} outcomes={outcomes} open={open}/> :
+          section === "inbox" ? <Inbox currency={work.reporting_currency} manual={entry => mutate(async () => {
+            await json(`/api/workspaces/${work.id}/expenses/manual`, work.token, {method:"POST", body:JSON.stringify(entry)});
+            await refresh(work);
+          }, "Manual expense saved.")} rows={snapshot.rows} upload={files => void upload(files)} busy={busy} demo={work.demo} outcomes={outcomes} open={open}/> :
           section === "studio" ? <Studio focusEvidence={focusEvidence} receipt={receipt} rows={snapshot.rows} loading={receiptLoading} error={receiptError} token={work.token}
             open={open} save={saveReceipt} retry={retry}
             retryFx={id => void mutate(() => json(`/api/receipts/${id}/retry-fx`, work.token, {method:"POST"}), "Historical FX retry scheduled.")}
             decide={decide} busy={busy}/> :
           section === "reconciliation" ? <Reconciliation key={work.id} workspace={work} fingerprint={`${snapshot.fingerprint}:${snapshot.reconciliation_summary?.unmatched}:${snapshot.reconciliation_summary?.held}`} open={open} updated={() => void refresh(work)}/> :
+          section === "groups" ? <Groups key={`${work.id}:${answerGroup || ""}`} workspace={work} open={open} initialGroup={answerGroup}/> :
           section === "ledger" ? <Ledger snapshot={snapshot} open={open} category={category} setCategory={setCategory} goUpload={() => go("inbox")}/> :
           section === "insights" ? <Insights snapshot={snapshot} drill={drill}/> :
-          section === "assistant" ? <Conversation history={history} busy={busy} send={send} open={open}/> :
-          <Reports snapshot={snapshot} proof={id => void showProof(id)} busy={busy} exportFile={format => void mutate(() =>
+          section === "capture" ? <Capture key={work.id} workspace={work} installed={capture.standalone} install={capture.install} openInbox={() => go("inbox")}/> :
+          section === "assistant" ? <Conversation history={history} busy={busy} send={send} open={open} navigate={(next, group) => {setAnswerGroup(group);go(next);}}/> :
+          <Reports snapshot={snapshot} loadShare={async () => {
+            const response = await api(`/api/workspaces/${work.id}/export?format=pdf`, work.token);
+            if (response.headers.get("X-Receipt-Fingerprint") !== snapshot.fingerprint) {
+              void refresh(work);
+              throw new Error("The report changed. Prepare the updated PDF again.");
+            }
+            return response.blob();
+          }} proof={id => void showProof(id)} busy={busy} exportFile={format => void mutate(() =>
             download(`/api/workspaces/${work.id}/export?format=${format}`, work.token, `receiptor-ledger.${format}`),
             `${format.toUpperCase()} downloaded.`)}/>}
         <div className="app-foot"><span><ShieldCheck size={14}/> Private guest workspace</span><span>Reference FX for expense reporting</span></div>

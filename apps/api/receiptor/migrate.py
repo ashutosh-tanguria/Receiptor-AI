@@ -19,7 +19,19 @@ def secure_tables(connection, tables):
 
 
 def apply(engine):
-    from .db import Base, FXAttempt, PaymentDecision, PaymentImport
+    from .db import (
+        Base,
+        ExpenseGroup,
+        FXAttempt,
+        GroupAllocation,
+        GroupEvent,
+        PaymentDecision,
+        PaymentImport,
+        PaymentImportSource,
+        TelegramBinding,
+        TelegramPairing,
+        TelegramUpdate,
+    )
 
     with engine.begin() as connection:
         if engine.dialect.name == "postgresql":
@@ -70,6 +82,23 @@ def apply(engine):
             secure_tables(connection, tables)
             connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (4)"))
 
+        if 5 not in versions:
+            tables = [ExpenseGroup.__table__, GroupAllocation.__table__, GroupEvent.__table__]
+            Base.metadata.create_all(connection, tables=tables, checkfirst=True)
+            secure_tables(connection, tables)
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (5)"))
+
+        if 6 not in versions:
+            tables = [TelegramBinding.__table__, TelegramPairing.__table__, TelegramUpdate.__table__]
+            Base.metadata.create_all(connection, tables=tables, checkfirst=True)
+            secure_tables(connection, tables)
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (6)"))
+
+        if 7 not in versions:
+            tables = [PaymentImportSource.__table__]
+            Base.metadata.create_all(connection, tables=tables, checkfirst=True)
+            secure_tables(connection, tables)
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (7)"))
 
 
 if __name__ == "__main__":

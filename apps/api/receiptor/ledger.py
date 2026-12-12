@@ -85,11 +85,11 @@ def duplicate_signature(reason: str, receipt: Receipt, previous: Receipt) -> lis
     ]
 
 
-def duplicate_candidates(rows) -> dict[str, list[dict]]:
+def duplicate_candidates(rows, kinds=None) -> dict[str, list[dict]]:
     previous = []
     result = {}
     for receipt, document, _ in rows:
-        held = document_kind(receipt) in HELD
+        held = (kinds[receipt.id] if kinds is not None else document_kind(receipt)) in HELD
         candidates = []
         for other, source, other_held in previous:
             reason = (
@@ -129,7 +129,8 @@ def needed_rate(receipt: Receipt, workspace: Workspace) -> tuple[str, str, str] 
 
 def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False) -> dict:
     rows = rows_for(session, workspace.id)
-    duplicates = duplicate_candidates(rows)
+    kinds = {receipt.id: document_kind(receipt) for receipt, _, _ in rows}
+    duplicates = duplicate_candidates(rows, kinds)
     pairs = {receipt.id: pair for receipt, _, _ in rows if (pair := needed_rate(receipt, workspace))}
     keys = [fx_key(*pair) for pair in pairs.values() if pair[0] != pair[1]]
     rates = {}
@@ -151,7 +152,7 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
         )
         fields, financial = financial_view(receipt.fields, receipt.result, receipt.evidence)
         flags = financial.get("flags", [])
-        kind = source_payment_kind(receipt.evidence) or financial.get("metadata", {}).get("document_kind")
+        kind = kinds[receipt.id] or financial.get("metadata", {}).get("document_kind")
         duplicate = any(c["decision"] == "confirm" or c["reason"] == "exact" for c in candidate)
         financial_ready = (
             not flags
@@ -205,6 +206,7 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
                 "revision": receipt.revision,
                 "merchant": value(receipt, "merchant"),
                 "document_kind": kind,
+                "source_type": "manual" if receipt.result.get("source") == "manual" else "document",
                 "financial_ready": bool(financial_ready),
                 "date": date_value,
                 "currency": value(receipt, "currency"),

@@ -21,6 +21,8 @@ from .db import (
     Preview,
     Receipt,
     SourceBlob,
+    TelegramPairing,
+    TelegramUpdate,
     Workspace,
     timestamp,
 )
@@ -57,7 +59,9 @@ class Service:
         self.stop = threading.Event()
         self.wake = threading.Event()
 
-    def enqueue(self, session, owner: Workspace, files: list, request_key: str | None = None) -> list:
+    def enqueue(
+        self, session, owner: Workspace, files: list, request_key: str | None = None, *, manual=None
+    ) -> list:
         # Serialize storage admission across workspaces. The lock lives in PostgreSQL or SQLite.
         session.execute(
             self.db.insert(Counter)
@@ -104,7 +108,11 @@ class Service:
                         or global_bytes + len(payload) > self.settings.max_global_source_bytes
                     ):
                         raise DocumentError("Service storage limit reached. Try again after cleanup.")
-                    mime, pages = inspect_document(payload, self.settings.max_pdf_pages)
+                    mime, pages = (
+                        ("application/json", 0)
+                        if manual
+                        else inspect_document(payload, self.settings.max_pdf_pages)
+                    )
                     document = Document(
                         workspace_id=owner.id,
                         name=name,
@@ -117,9 +125,23 @@ class Service:
                     session.add(document)
                     session.flush()
                     receipt = Receipt(workspace_id=owner.id, document_id=document.id)
+                    if manual:
+                        receipt.fields, receipt.result = manual
+                        receipt.revision = 1
                     session.add_all([receipt, SourceBlob(document_id=document.id, data=payload)])
                     session.flush()
                     job = Job(workspace_id=owner.id, receipt_id=receipt.id)
+                    if manual:
+                        job.state, job.progress = "done", "saved"
+                        session.add(
+                            Audit(
+                                workspace_id=owner.id,
+                                receipt_id=receipt.id,
+                                revision=1,
+                                kind="manual_entry",
+                                data={"source": "user"},
+                            )
+                        )
                     session.add(job)
                     session.flush()
                     count += 1
@@ -267,7 +289,10 @@ class Service:
         now = datetime.now(UTC)
         cutoff = (now - timedelta(days=10)).isoformat()
         with self.db.session(write=True) as session:
-            session.execute(delete(Counter).where(Counter.expires < int(now.timestamp())))
+            epoch = int(now.timestamp())
+            session.execute(delete(Counter).where(Counter.expires < epoch))
+            session.execute(delete(TelegramPairing).where(TelegramPairing.expires < epoch))
+            session.execute(delete(TelegramUpdate).where(TelegramUpdate.expires < epoch))
             workspace = session.scalar(
                 select(Workspace)
                 .where(Workspace.deleting | (Workspace.created < cutoff))

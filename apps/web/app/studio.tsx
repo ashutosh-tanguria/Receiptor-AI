@@ -272,8 +272,13 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
       </Notice>}
       {receipt.result.verification_error && <Notice tone="note">Targeted reread paused. {processingMessage(receipt.result.verification_error)}</Notice>}
       <div className="studio-grid">
-        <DocumentPane key={receipt.id} receipt={receipt} token={token} selected={selected} page={page}
-          setPage={newPage => setSelection({id: receipt.id, field: selected, page: newPage})}/>
+        {receipt.source_type === "manual" ? <section className="panel">
+          <div className="panel-head"><div><h2>Manual expense</h2><p>Values entered and confirmed by the workspace user.</p></div><FileText size={18}/></div>
+          <div className="extension-body"><button className="button secondary" onClick={() => void download(
+            `/api/receipts/${receipt.id}/original`,token, receipt.filename,
+          )}>Download entry record</button></div>
+        </section> : <DocumentPane key={receipt.id} receipt={receipt} token={token} selected={selected} page={page}
+          setPage={newPage => setSelection({id: receipt.id, field: selected, page: newPage})}/>}
         <FieldsPane key={`${receipt.id}:${receipt.revision}`} receipt={receipt} save={save} busy={busy} choose={choose} selected={selected} next={nextRow ? () => open(nextRow.id) : undefined}/>
       </div>
       <div>

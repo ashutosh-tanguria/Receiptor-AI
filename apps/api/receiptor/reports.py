@@ -5,9 +5,9 @@ from fpdf import FPDF, FontFace
 
 from .analytics import REVIEW
 
-INK = (27, 43, 35)
-GREEN = (23, 83, 62)
-PAPER = (245, 244, 236)
+INK = (16, 24, 40)
+BLUE = (7, 92, 202)
+PAPER = (247, 249, 252)
 FONT_ROOT = Path("/usr/share/fonts")
 LABELS = {
     "verified": "Verified",
@@ -25,9 +25,9 @@ LABELS = {
 class ExpenseReport(FPDF):
     def header(self):
         self.set_font("DejaVu", "B", 9)
-        self.set_text_color(*GREEN)
+        self.set_text_color(*BLUE)
         self.cell(text="RECEIPTOR AI  /  EXPENSE REPORT", new_x="LMARGIN", new_y="NEXT")
-        self.set_draw_color(*GREEN)
+        self.set_draw_color(*BLUE)
         self.line(self.l_margin, self.get_y() + 2, self.w - self.r_margin, self.get_y() + 2)
         self.ln(8)
         self.set_text_color(*INK)
@@ -35,7 +35,7 @@ class ExpenseReport(FPDF):
     def footer(self):
         self.set_y(-14)
         self.set_font("DejaVu", size=8)
-        self.set_text_color(*GREEN)
+        self.set_text_color(*BLUE)
         self.cell(text=f"Private workspace report  /  Page {self.page_no()}", align="R", w=self.epw)
 
     def paragraph(self, text: str, size: int = 9):
@@ -51,14 +51,14 @@ class ExpenseReport(FPDF):
 
     def grid(self, headings, rows, widths):
         self.set_font("DejaVu", size=8)
-        self.set_draw_color(220, 224, 215)
+        self.set_draw_color(225, 231, 239)
         with self.table(
             col_widths=widths,
             text_align="LEFT",
             line_height=4.2,
             padding=(2, 2),
             borders_layout="HORIZONTAL_LINES",
-            headings_style=FontFace(emphasis="B", color=INK, fill_color=(222, 234, 222)),
+            headings_style=FontFace(emphasis="B", color=INK, fill_color=(234, 242, 255)),
             cell_fill_color=PAPER,
             cell_fill_mode="ROWS",
         ) as table:
@@ -187,6 +187,27 @@ def render_pdf(snapshot: dict) -> bytes:
         pdf.paragraph(
             "¹ FX dates show requested then observed date. One date indicates an observation on the requested date.",
             8,
+        )
+    tracked_payments = [row for row in verified if row.get("payment_state") in ("reconciled", "partial")]
+    if tracked_payments:
+        pdf.heading("Linked payment evidence")
+        pdf.paragraph(
+            "Balances are in each receipt's original currency. Linked payments are already represented by the expense total.",
+            8,
+        )
+        pdf.grid(
+            ("Source", "Currency", "Linked payments", "Unlinked balance", "Coverage"),
+            [
+                (
+                    references[row["id"]],
+                    row["currency"],
+                    row["paid"],
+                    row["due"],
+                    row["payment_state"].capitalize(),
+                )
+                for row in tracked_payments
+            ],
+            (1, 1, 1.4, 1.4, 1.2),
         )
     for heading, subset in (
         ("Outstanding review", [row for row in rows if row["inclusion"] in REVIEW]),

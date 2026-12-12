@@ -521,6 +521,10 @@ def test_reconciliation_groups_same_transfer_and_never_counts_it_again(harness):
     assert debit["merchant"] == "Demo Garden Cafe"
     assert debit["reference"] == "••••0001"
     assert {source["receipt_id"] for source in debit["sources"]} == {confirmation_id, history_id, None}
+    csv_source = next(source for source in debit["sources"] if source["csv_row"])
+    private_path = f"{path}/payments/import/{csv_source['import_id']}/source"
+    assert client.get(private_path, headers=auth).text == payload["content"]
+    assert client.get(private_path, headers=other_auth).status_code == 404
     assert all(source["evidence"]["amount"] for source in debit["sources"] if source["receipt_id"])
     assert debit["suggestions"][0]["receipt_id"] == invoice_id
     assert [(row["status"], row["direction"]) for row in view["payments"] if row["state"] == "held"] == [
@@ -619,3 +623,266 @@ def test_csv_partial_payments_and_stale_links(harness):
     view = client.get(f"{path}/reconciliation", headers=auth).json()
     assert [payment["state"] for payment in view["payments"][:2]] == ["stale", "stale"]
     assert view["expenses"][0]["due"] == "850.00"
+
+
+def test_shared_expense_multi_payer_settlement_keeps_single_merchant_spending(harness):
+    from uuid import uuid4
+
+    client, service = harness
+    workspace, auth = new(client)
+    _, other_auth = new(client)
+    path = f"/api/workspaces/{workspace}"
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = Image.new("RGB", (960, 530), "white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 32)
+    for index, line in enumerate(
+        (
+            "Lakeside Lodging",
+            "Synthetic sample",
+            "Invoice No: TRIP-12000",
+            "Date: 2026-12-09",
+            "Currency: INR",
+            "Grand Total INR 12000.00",
+        )
+    ):
+        draw.text((55, 52 + index * 70), line, fill="black", font=font)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    receipt = upload(client, workspace, auth, ("synthetic-trip.png", buffer.getvalue(), "image/png")).json()[
+        "files"
+    ][0]["receipt_id"]
+    process_next(service)
+    assert client.get(f"{path}/analytics", headers=auth).json()["totals"]["verified"] == "12000.00"
+    created = client.post(
+        f"{path}/groups",
+        headers=auth,
+        json={
+            "name": "December trip",
+            "currency": "INR",
+            "participants": ["Ashutosh", "Rahul", "Aman", "Rohan"],
+        },
+    )
+    assert created.status_code == 201
+    group = f"{path}/groups/{created.json()['id']}"
+    assert client.get(group, headers=other_auth).status_code == 404
+    detail = client.get(group, headers=auth).json()
+    ashutosh, rahul, aman, rohan = [person["id"] for person in detail["participants"]]
+    split_data = {
+        "receipt_id": receipt,
+        "amount": "12000.00",
+        "method": "equal",
+        "revision": 0,
+        "request_key": str(uuid4()),
+        "shares": {person: "" for person in (ashutosh, rahul, aman, rohan)},
+        "paid": {ashutosh: "6000", rahul: "2000", aman: "1000", rohan: "3000"},
+    }
+    preview = client.post(f"{group}/allocations", headers=auth, json={**split_data, "preview": True})
+    assert preview.status_code == 200, preview.text
+    assert set(preview.json()["shares"].values()) == {"3000.00"}
+    assert client.post(f"{group}/allocations", headers=auth, json=split_data).status_code == 200
+    detail = client.get(group, headers=auth).json()
+    assert detail["balances"][ashutosh]["net"] == "3000.00"
+    assert detail["balances"][rahul]["net"] == "-1000.00"
+    assert detail["balances"][aman]["net"] == "-2000.00"
+    assert detail["balances"][rohan]["net"] == "0.00"
+    transfer = {
+        "kind": "settlement",
+        "amount": "500",
+        "sender": rahul,
+        "receiver": ashutosh,
+        "date": "2026-12-12",
+        "status": "pending",
+        "revision": 1,
+        "request_key": str(uuid4()),
+    }
+    assert client.post(f"{group}/transfers", headers=auth, json=transfer).status_code == 200
+    assert client.post(f"{group}/transfers", headers=auth, json=transfer).json()["replayed"]
+    pending = client.get(group, headers=auth).json()
+    assert pending["balances"][rahul]["net"] == "-1000.00"
+    transfer_id = pending["transfers"][0]["id"]
+    confirm = client.post(
+        f"{group}/transfers/{transfer_id}/decision",
+        headers=auth,
+        json={
+            "action": "confirm",
+            "revision": 2,
+            "request_key": str(uuid4()),
+        },
+    )
+    assert confirm.status_code == 200
+    detail = client.get(group, headers=auth).json()
+    assert detail["allocated_total"] == "12000.00"
+    assert detail["balances"][rahul]["net"] == "-500.00"
+    assert detail["balances"][ashutosh]["net"] == "2500.00"
+    assert detail["balances"][aman]["net"] == "-2000.00"
+    assert sum(Decimal(row["net"]) for row in detail["balances"].values()) == 0
+    snapshot = client.get(f"{path}/analytics", headers=auth).json()
+    assert snapshot["totals"]["verified"] == "12000.00"
+    assert client.get(f"{group}/export?format=pdf", headers=other_auth).status_code == 404
+    for fmt in ("csv", "pdf"):
+        report = client.get(f"{group}/export?format={fmt}", headers=auth)
+        assert report.status_code == 200
+        assert report.headers["X-Receipt-Fingerprint"] == detail["fingerprint"]
+        if fmt == "pdf":
+            assert report.content.startswith(b"%PDF")
+        else:
+            assert "12000.00" in report.text
+    answer = client.post(
+        f"{path}/assistant/query",
+        headers=auth,
+        json={"question": "How much does Rahul owe in December trip?"},
+    ).json()
+    assert "Rahul owes INR 500.00" in answer["answer"]
+    assert answer["fingerprint"] == detail["fingerprint"]
+
+
+def test_group_fund_never_creates_spending_and_cannot_spend_unreceived_cash(harness):
+    from uuid import uuid4
+
+    client, service = harness
+    workspace, auth = new(client)
+    path = f"/api/workspaces/{workspace}"
+    fixture = FIXTURES / "clean_gst.png"
+    receipt = upload(client, workspace, auth, (fixture.name, fixture.read_bytes(), "image/png")).json()[
+        "files"
+    ][0]["receipt_id"]
+    process_next(service)
+    group_id = client.post(
+        f"{path}/groups",
+        headers=auth,
+        json={
+            "name": "Event Fund",
+            "currency": "INR",
+            "participants": ["Riya", "Hana"],
+        },
+    ).json()["id"]
+    group = f"{path}/groups/{group_id}"
+    riya, hana = [person["id"] for person in client.get(group, headers=auth).json()["participants"]]
+
+    def transfer(kind, amount, revision, *, sender=None, receiver=None):
+        return client.post(
+            f"{group}/transfers",
+            headers=auth,
+            json={
+                "kind": kind,
+                "amount": amount,
+                "date": "2026-12-12",
+                "sender": sender,
+                "receiver": receiver,
+                "revision": revision,
+                "request_key": str(uuid4()),
+            },
+        )
+
+    assert transfer("contribution", "700", 0, sender=riya).status_code == 200
+    assert client.get(f"{path}/analytics", headers=auth).json()["totals"]["verified"] == "850.00"
+    split_data = {
+        "receipt_id": receipt,
+        "amount": "850",
+        "method": "weighted",
+        "revision": 1,
+        "request_key": str(uuid4()),
+        "shares": {riya: "3", hana: "1"},
+        "paid": {"fund": "500", hana: "350"},
+    }
+    assert (
+        client.post(
+            f"{group}/allocations", headers=auth, json={**split_data, "paid": {"fund": "750"}}
+        ).status_code
+        == 422
+    )
+    assert client.post(f"{group}/allocations", headers=auth, json=split_data).status_code == 200
+    assert transfer("reimbursement", "225", 2, receiver=hana).status_code == 422
+    assert transfer("reimbursement", "125", 2, receiver=hana).status_code == 200
+    assert transfer("fund_return", "25", 3, receiver=riya).status_code == 200
+    detail = client.get(group, headers=auth).json()
+    assert detail["fund"] == {
+        "contributions": "700.00",
+        "spent": "500.00",
+        "returned": "25.00",
+        "reimbursed": "125.00",
+        "remaining": "50.00",
+    }
+    assert detail["allocated_total"] == "850.00"
+    assert client.get(f"{path}/analytics", headers=auth).json()["totals"]["verified"] == "850.00"
+    assert sum(Decimal(row["net"]) for row in detail["balances"].values()) == Decimal(50)
+
+
+def test_manual_expense_is_canonical_scoped_and_idempotent(harness):
+    from uuid import uuid4
+
+    client, _ = harness
+    workspace, auth = new(client)
+    _, other_auth = new(client)
+    path = f"/api/workspaces/{workspace}"
+    body = {
+        "request_key": str(uuid4()),
+        "merchant": "Manual bus fare",
+        "total": "100.00",
+        "currency": "INR",
+        "date": "2026-12-09",
+        "category": "travel",
+    }
+    saved = client.post(f"{path}/expenses/manual", headers=auth, json=body)
+    assert saved.status_code == 201
+    receipt = saved.json()["receipt_id"]
+    assert client.post(f"{path}/expenses/manual", headers=auth, json=body).json()["receipt_id"] == receipt
+    assert (
+        client.post(f"{path}/expenses/manual", headers=auth, json={**body, "total": "101.00"}).status_code
+        == 409
+    )
+    assert client.post(f"{path}/expenses/manual", headers=other_auth, json=body).status_code == 404
+    detail = client.get(f"/api/receipts/{receipt}", headers=auth).json()
+    assert detail["source_type"] == "manual"
+    assert detail["fields"]["total"]["status"] == "confirmed"
+    assert not detail["fields"]["total"]["evidence_ref"]
+    assert detail["tax"] is None
+    original = client.get(f"/api/receipts/{receipt}/original", headers=auth).json()
+    assert original["type"] == "user_entered_expense"
+    assert original["total"] == "100.00"
+    assert client.get(f"/api/receipts/{receipt}/original", headers=other_auth).status_code == 404
+    snapshot = client.get(f"{path}/analytics", headers=auth).json()
+    assert snapshot["totals"]["verified"] == "100.00"
+    assert snapshot["counts"]["verified"] == 1
+
+
+def test_received_refund_evidence_never_reduces_verified_spend_twice(harness):
+    client, service = harness
+    workspace, auth = new(client)
+    path = f"/api/workspaces/{workspace}"
+    names = ["clean_gst.png", "refund.png"]
+    batch = upload(
+        client, workspace, auth, *((name, (FIXTURES / name).read_bytes(), "image/png") for name in names)
+    )
+    purchase, refund = [item["receipt_id"] for item in batch.json()["files"]]
+    for _ in names:
+        process_next(service)
+    snapshot = client.get(f"{path}/analytics", headers=auth).json()
+    assert snapshot["totals"]["verified"] == "500.00"
+    csv_body = {
+        "filename": "refunds.csv",
+        "preview": False,
+        "content": "merchant,date,amount,currency,direction,status,reference\n"
+        "Demo Outfitters,2026-12-03,350.00,INR,credit,refunded,RETURN00001\n"
+        "Demo Outfitters,2026-12-03,100.00,INR,credit,successful,INCOMING00001\n",
+    }
+    assert client.post(f"{path}/payments/import", headers=auth, json=csv_body).status_code == 200
+    view = client.get(f"{path}/reconciliation", headers=auth).json()
+    credit, incoming = view["payments"]
+    assert incoming["state"] == "held"
+    assert credit["suggestions"][0]["receipt_id"] == refund
+    body = {"revision": 0, "payment_id": credit["id"], "action": "link"}
+    assert (
+        client.post(f"{path}/reconciliation", headers=auth, json={**body, "receipt_id": purchase}).status_code
+        == 409
+    )
+    assert (
+        client.post(f"{path}/reconciliation", headers=auth, json={**body, "receipt_id": refund}).status_code
+        == 200
+    )
+    snapshot = client.get(f"{path}/analytics", headers=auth).json()
+    assert snapshot["totals"]["verified"] == "500.00"
+    assert snapshot["totals"]["refunds"] == "-350.00"
+    assert next(row for row in snapshot["rows"] if row["id"] == refund)["payment_state"] == "reconciled"

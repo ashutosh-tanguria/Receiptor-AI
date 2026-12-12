@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_service_role_key: SecretStr | None = None
     supabase_receipts_bucket: str = Field("receipts", pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    telegram_enabled: bool = False
+    telegram_mode: Literal["polling", "webhook"] = "polling"
+    telegram_bot_token: SecretStr | None = None
+    telegram_bot_username: str = Field("", pattern=r"^(?:[A-Za-z][A-Za-z0-9_]{4,31})?$")
+    telegram_webhook_secret: SecretStr | None = None
 
     @field_validator("gemini_model", mode="before")
     @classmethod

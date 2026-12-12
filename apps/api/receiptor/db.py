@@ -188,6 +188,67 @@ class PaymentDecision(Base):
     __table_args__ = (Index("receiptor_payment_decision_rev", "workspace_id", "revision", unique=True),)
 
 
+class PaymentImportSource(Base):
+    __tablename__ = "receiptor_payment_import_sources"
+    import_id: Mapped[str] = mapped_column(ForeignKey(PaymentImport.id, ondelete="CASCADE"), primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class ExpenseGroup(Base):
+    __tablename__ = "receiptor_expense_groups"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey(Workspace.id, ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    currency: Mapped[str] = mapped_column(String(3))
+    participants: Mapped[list] = mapped_column(DATA)
+    revision: Mapped[int] = mapped_column(Integer, default=0)
+    created: Mapped[str] = mapped_column(String(32), default=timestamp)
+
+
+class GroupAllocation(Base):
+    __tablename__ = "receiptor_group_allocations"
+    receipt_id: Mapped[str] = mapped_column(ForeignKey(Receipt.id, ondelete="CASCADE"), primary_key=True)
+    group_id: Mapped[str] = mapped_column(ForeignKey(ExpenseGroup.id, ondelete="CASCADE"), index=True)
+    data: Mapped[dict] = mapped_column(DATA)
+
+
+class GroupEvent(Base):
+    __tablename__ = "receiptor_group_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    group_id: Mapped[str] = mapped_column(ForeignKey(ExpenseGroup.id, ondelete="CASCADE"), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    request_key: Mapped[str] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(24))
+    data: Mapped[dict] = mapped_column(DATA)
+    created: Mapped[str] = mapped_column(String(32), default=timestamp)
+    __table_args__ = (
+        Index("receiptor_group_event_revision", "group_id", "revision", unique=True),
+        Index("receiptor_group_event_request", "group_id", "request_key", unique=True),
+    )
+
+
+class TelegramPairing(Base):
+    __tablename__ = "receiptor_telegram_pairings"
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey(Workspace.id, ondelete="CASCADE"), index=True)
+    expires: Mapped[int] = mapped_column(BigInteger, index=True)
+    consumed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class TelegramBinding(Base):
+    __tablename__ = "receiptor_telegram_bindings"
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey(Workspace.id, ondelete="CASCADE"), unique=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    created: Mapped[str] = mapped_column(String(32), default=timestamp)
+
+
+class TelegramUpdate(Base):
+    __tablename__ = "receiptor_telegram_updates"
+    update_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    expires: Mapped[int] = mapped_column(BigInteger, index=True)
+
+
 class Database:
     def __init__(self, settings: Settings):
         try:
