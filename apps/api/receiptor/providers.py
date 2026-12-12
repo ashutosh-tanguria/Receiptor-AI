@@ -1,9 +1,11 @@
 import base64
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
+from threading import Lock
 from typing import TypeVar
 
 import httpx
@@ -17,7 +19,8 @@ from .db import Database, Receipt, Usage, Workspace
 from .documents import Page
 
 SchemaType = TypeVar("SchemaType", bound=BaseModel)
-FREE_SIGNOFF = "AI_FREE_TIER_CONFIRMED"
+GEMINI_MODELS = "https://generativelanguage.googleapis.com/v1beta/models"
+OUTPUT_LIMIT = 4200
 API = {
     "groq": "https://api.groq.com/openai/v1",
     "openrouter": "https://openrouter.ai/api/v1",
@@ -39,7 +42,7 @@ quote or null if ambiguous. No coordinates, arithmetic or guessing. All other fi
 class Route:
     provider: str
     model: str
-    key: str
+    key: str = field(repr=False)
     vision: bool
 
 
@@ -51,10 +54,15 @@ class ProviderError(Exception):
 
 def failure(status: int, headers) -> ProviderError:
     if status == 429:
+        retry_after = headers.get("retry-after", "0.4")
         try:
-            wait = max(0.0, float(headers.get("retry-after", "0.4")))
+            wait = float(retry_after)
         except ValueError:
-            wait = 99
+            try:
+                wait = (parsedate_to_datetime(retry_after) - datetime.now(UTC)).total_seconds()
+            except (ValueError, TypeError, OverflowError):
+                wait = 60
+        wait = max(0.0, min(wait, 3600))
         return ProviderError("rate_limited", wait <= 1, wait)
     if status >= 500 or status in (408, 425):
         return ProviderError("provider_unavailable", True, 0.35)
@@ -69,8 +77,9 @@ class ProviderPool:
     def __init__(self, settings: Settings, db: Database):
         self.settings = settings
         self.db = db
-        self.catalog: dict = {}
-        self.catalog_until = 0.0
+        self.catalog_lock = Lock()
+        self.catalog: dict[tuple[str, str], tuple[float, dict, str | None]] = {}
+        self.cooldown_until: dict[tuple[str, str], float] = {}
 
     def routes(self, images: bool = True) -> list[Route]:
         if not self.settings.ai_free_tier_confirmed:
@@ -92,8 +101,9 @@ class ProviderPool:
                         Route(provider, model, key.get_secret_value(), images)
                     )
                 continue
-            for capability, routes in ((True, vision), (False, text)):
-                model = getattr(self.settings, f"{provider}_{'vision' if capability else 'text'}_model")
+            vision_model = getattr(self.settings, f"{provider}_vision_model")
+            text_model = getattr(self.settings, f"{provider}_text_model") or vision_model
+            for capability, model, routes in ((True, vision_model, vision), (False, text_model, text)):
                 if (
                     model
                     and (images or not capability)
@@ -102,29 +112,91 @@ class ProviderPool:
                     routes.append(Route(provider, model, key.get_secret_value(), capability))
         return vision + text
 
-    def eligible(self, route: Route) -> bool:
-        if route.provider != "openrouter":
-            return True
-        if time.monotonic() >= self.catalog_until:
-            self.catalog_until = time.monotonic() + 300
-            self.catalog = {}
+    def discover(self, route: Route) -> tuple[dict, str | None]:
+        provider = route.provider
+        key = (provider, route.model if provider == "gemini" else "")
+        with self.catalog_lock:
+            cached = self.catalog.get(key)
+            if cached and time.monotonic() < cached[0]:
+                return cached[1], cached[2]
+            rows, issue = {}, None
             try:
-                response = httpx.get(f"{API['openrouter']}/models", timeout=4)
-                response.raise_for_status()
-                self.catalog = {row["id"]: row for row in response.json()["data"]}
-            except (httpx.HTTPError, ValueError, KeyError, TypeError):
-                return False
-        row = self.catalog.get(route.model, {})
+                if provider == "gemini":
+                    response = httpx.get(
+                        f"{GEMINI_MODELS}/{route.model}", headers={"x-goog-api-key": route.key}, timeout=4
+                    )
+                else:
+                    headers = {"Authorization": f"Bearer {route.key}"} if provider == "groq" else {}
+                    response = httpx.get(f"{API[provider]}/models", headers=headers, timeout=4)
+                if response.is_error:
+                    raise failure(response.status_code, response.headers)
+                body = response.json()
+                rows = (
+                    {body["name"].removeprefix("models/"): body}
+                    if provider == "gemini"
+                    else {row["id"]: row for row in body["data"]}
+                )
+            except ProviderError as error:
+                issue = error.code
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+                issue = "model_discovery_unavailable"
+            self.catalog[key] = (time.monotonic() + (30 if issue else 300), rows, issue)
+            return rows, issue
+
+    def capability_issue(self, route: Route, page_count: int = 0) -> str | None:
+        if route.provider == "groq" and route.vision and page_count > 3:
+            return "vision_page_limit"
+        rows, issue = self.discover(route)
+        if issue:
+            return issue
+        row = rows.get(route.model)
+        if not row:
+            return "model_unavailable"
         try:
+            if route.provider == "gemini":
+                return (
+                    None
+                    if (
+                        "generateContent" in row["supportedGenerationMethods"]
+                        and row["inputTokenLimit"] >= 16384
+                        and row["outputTokenLimit"] >= OUTPUT_LIMIT
+                    )
+                    else "model_capability_unconfirmed"
+                )
+            if route.provider == "groq":
+                return (
+                    None
+                    if (
+                        row.get("active", True)
+                        and row["context_window"] >= 16384
+                        and (row.get("max_completion_tokens") or row["context_window"]) >= OUTPUT_LIMIT
+                    )
+                    else "model_capability_unconfirmed"
+                )
             pricing = row["pricing"]
-            return (
-                all(Decimal(str(pricing[key])) == 0 for key in ("prompt", "completion"))
+            if not (
+                route.model.endswith(":free")
+                and all(Decimal(str(pricing[key])) == 0 for key in ("prompt", "completion"))
                 and all(Decimal(str(value)) == 0 for value in pricing.values())
-                and "response_format" in row["supported_parameters"]
-                and ("image" if route.vision else "text") in row["architecture"]["input_modalities"]
+            ):
+                return "model_not_confirmed_free"
+            return (
+                None
+                if (
+                    row["context_length"] >= 16384
+                    and "response_format" in row["supported_parameters"]
+                    and {"text", *(["image"] if route.vision else [])}.issubset(
+                        row["architecture"]["input_modalities"]
+                    )
+                    and (
+                        (row.get("top_provider") or {}).get("max_completion_tokens") or row["context_length"]
+                    )
+                    >= OUTPUT_LIMIT
+                )
+                else "model_capability_unconfirmed"
             )
-        except (KeyError, InvalidOperation, TypeError):
-            return False
+        except (KeyError, InvalidOperation, TypeError, AttributeError):
+            return "model_capability_unconfirmed"
 
     def _reserve(self, workspace: str, receipt: str | None, route: Route, purpose: str) -> str | None:
         now = datetime.now(UTC)
@@ -133,7 +205,9 @@ class ProviderPool:
             owner = session.scalar(select(Workspace).where(Workspace.id == workspace).with_for_update())
             if owner is None or owner.deleting or owner.demo:
                 return None
-            if receipt and session.get(Receipt, receipt) is None:
+            if receipt and not session.scalar(
+                select(Receipt.id).where(Receipt.id == receipt, Receipt.workspace_id == workspace)
+            ):
                 return None
             if purpose == "verify" and session.scalar(
                 select(Usage.id).where(Usage.receipt_id == receipt, Usage.purpose == "verify").limit(1)
@@ -190,16 +264,17 @@ class ProviderPool:
                         config=types.GenerateContentConfig(
                             response_mime_type="application/json",
                             response_json_schema=schema.model_json_schema(),
-                            max_output_tokens=4200,
+                            max_output_tokens=OUTPUT_LIMIT,
                             temperature=0.0,
                         ),
                     )
                 except genai.errors.APIError as error:
-                    raise failure(int(error.code or 500), {}) from None
+                    raise failure(int(error.code or 500), getattr(error.response, "headers", {})) from None
                 usage = result.usage_metadata
                 return result.text, {
                     "input_tokens": usage.prompt_token_count if usage else None,
                     "output_tokens": usage.candidates_token_count if usage else None,
+                    "reasoning_tokens": usage.thoughts_token_count if usage else None,
                     "actual_model": result.model_version,
                 }
         content = [
@@ -228,7 +303,7 @@ class ProviderPool:
                 "model": route.model,
                 "messages": [{"role": "user", "content": content if pages else content[0]["text"]}],
                 "temperature": 0,
-                "max_tokens": 4200,
+                "max_completion_tokens" if route.provider == "groq" else "max_tokens": OUTPUT_LIMIT,
                 "response_format": {"type": "json_object"},
                 **(
                     {
@@ -266,10 +341,24 @@ class ProviderPool:
         routes = self.routes(images=bool(pages))
         error = "provider_not_configured"
         calls = 0
+        tried: dict[tuple[str, str], str] = {}
         limit = {"verify": 1, "assistant": 2}.get(purpose, 4)
         ocr_text = "\n".join(f"Page {line['page']}: {line['text']}" for line in lines)[:12500]
         for route in routes:
-            if not self.eligible(route) or not route.vision and pages and not ocr_text:
+            if calls >= limit:
+                return None, error
+            model_key = route.provider, route.model
+            previous = tried.get(model_key)
+            if previous and previous not in {"provider_rejected_request", "invalid_provider_output"}:
+                continue
+            with self.catalog_lock:
+                waiting = self.cooldown_until.get(model_key, 0) > time.monotonic()
+            if waiting:
+                error = "rate_limited"
+                continue
+            issue = self.capability_issue(route, len(pages))
+            if issue or (not route.vision and pages and not ocr_text):
+                error = issue or "ocr_text_unavailable"
                 continue
             for retry in range(2):
                 if calls >= limit:
@@ -291,7 +380,7 @@ class ProviderPool:
                     raw, usage = self.request(route, schema, request, pages if route.vision else [])
                     meta.update(usage)
                     parsed = schema.model_validate_json(raw)
-                except (httpx.TimeoutException, httpx.NetworkError):
+                except httpx.RequestError:
                     failed = ProviderError("provider_timeout_or_network", True, 0.35)
                 except ProviderError as exc:
                     failed = exc
@@ -303,6 +392,10 @@ class ProviderPool:
                     )
                     return parsed, None
                 error = failed.code
+                tried[model_key] = error
+                if error == "rate_limited" and failed.delay > 0:
+                    with self.catalog_lock:
+                        self.cooldown_until[model_key] = time.monotonic() + failed.delay
                 self._record(reservation, error, {**meta, "ms": round((time.monotonic() - started) * 1000)})
                 if not failed.retry or retry or calls >= limit:
                     break

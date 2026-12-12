@@ -7,6 +7,7 @@ import tempfile
 import time
 from collections import Counter
 from pathlib import Path
+from statistics import median
 
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / "apps" / "api"))
@@ -56,6 +57,22 @@ class PairedCalls:
         return self.primaries[receipt]
 
 
+def discover_routes():
+    config = Settings()
+    pool = ProviderPool(config, Database(config))
+    routes = [
+        {
+            "provider": route.provider,
+            "model": route.model,
+            "input": "vision" if route.vision else "text",
+            "catalog_issue": pool.capability_issue(route),
+        }
+        for route in pool.routes()
+    ]
+    print(json.dumps({"configured_routes": routes, "inference_requests": 0}, indent=2))
+    return any(route["catalog_issue"] is None for route in routes)
+
+
 def evaluate(args, temp):
     ground = json.loads((BASE / "fixtures/ground_truth.json").read_text())["files"]
     config = Settings(database_url=f"sqlite:///{temp}/evaluation.sqlite", public_mode=False)
@@ -70,6 +87,7 @@ def evaluate(args, temp):
         session.flush()
     arms = ["single", "selective"] if args.mode == "paired" else ["ocr"]
     metrics = {arm: {key: Counter() for key in KEYS} for arm in arms}
+    live_metrics = {arm: {key: Counter() for key in KEYS} for arm in arms} if args.mode == "paired" else {}
     graph = build_graph(config, pool, lambda _: None, lambda _: None)
     samples = []
     for name in SAMPLES[: args.limit]:
@@ -106,10 +124,14 @@ def evaluate(args, temp):
                     if key in ("total", "tax")
                     else wanted == actual
                 ) or wanted is actual is None
-                metrics[arm][key]["labeled"] += 1
-                metrics[arm][key][
-                    "exact" if equals else "unknown" if actual is None else "wrong_non_null"
-                ] += 1
+                outcome = "exact" if equals else "unknown" if actual is None else "wrong_non_null"
+                metrics[arm][key].update(("labeled", outcome))
+                if fields["source"] == "model":
+                    live_metrics[arm][key].update(("labeled", outcome))
+            evidence_ids = {line["id"] for line in fields["lines"]}
+            evidence_refs = [
+                field["evidence_ref"] for field in fields["fields"].values() if field["evidence_ref"]
+            ]
             results[arm] = {
                 "fields": values,
                 "expected": expected,
@@ -119,6 +141,8 @@ def evaluate(args, temp):
                 "flags": fields["result"]["flags"],
                 "elapsed_ms": round((time.monotonic() - started) * 1000),
                 "total_evidence": fields["fields"]["total"]["evidence_ref"] is not None,
+                "source_references": len(evidence_refs),
+                "unresolved_references": sum(ref not in evidence_ids for ref in evidence_refs),
             }
         with db.session() as session:
             calls = [
@@ -132,10 +156,38 @@ def evaluate(args, temp):
                 for call in session.scalars(select(Usage).where(Usage.receipt_id == receipt.id))
             ]
         samples.append({"file": name, "family": ground[name]["family"], "results": results, "calls": calls})
-    summary = {
-        arm: {"fields": metrics[arm], "review": sum(row["results"][arm]["review"] for row in samples)}
-        for arm in arms
-    }
+        samples[-1]["split"] = ground[name]["split"]
+    summary = {}
+    for arm in arms:
+        results = [row["results"][arm] for row in samples]
+        summary[arm] = {
+            "fields": metrics[arm],
+            "review": sum(item["review"] for item in results),
+            "extraction_sources": Counter(item["source"] for item in results),
+            "source_references": sum(item["source_references"] for item in results),
+            "unresolved_references": sum(item["unresolved_references"] for item in results),
+        }
+        if arm in live_metrics:
+            calls = [
+                call
+                for row in samples
+                for call in row["calls"]
+                if arm == "selective" or call["purpose"] == "extract"
+            ]
+            timings = [call["ms"] for call in calls if call.get("ms") is not None]
+            summary[arm].update(
+                live_model_fields=live_metrics[arm],
+                calls=len(calls),
+                median_call_ms=median(timings) if timings else None,
+                input_tokens=sum(
+                    call["input_tokens"] for call in calls if call.get("input_tokens") is not None
+                ),
+                output_tokens=sum(
+                    call["output_tokens"] for call in calls if call.get("output_tokens") is not None
+                ),
+                calls_with_reported_tokens=sum(call.get("input_tokens") is not None for call in calls),
+                call_outcomes=Counter(call["outcome"] for call in calls),
+            )
     return {
         "mode": args.mode,
         "set": "synthetic regression; used during development",
@@ -152,11 +204,15 @@ def evaluate(args, temp):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("ocr", "paired"), default="ocr")
+    parser.add_argument("--mode", choices=("ocr", "paired", "discover"), default="ocr")
     parser.add_argument("--limit", type=int, choices=range(1, len(SAMPLES) + 1), default=len(SAMPLES))
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--synthetic-only", action="store_true", required=True)
+    parser.add_argument("--synthetic-only", action="store_true")
     options = parser.parse_args()
+    if options.mode == "discover":
+        raise SystemExit(0 if discover_routes() else 1)
+    if not options.synthetic_only:
+        parser.error("evaluation requires --synthetic-only")
     with tempfile.TemporaryDirectory() as temp:
         result = evaluate(options, temp)
     encoded = json.dumps(result, ensure_ascii=False, indent=2) + "\n"

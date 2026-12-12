@@ -1,13 +1,17 @@
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore", env_ignore_empty=True)
+    model_config = SettingsConfigDict(
+        env_file=ROOT / ".env", extra="ignore", env_ignore_empty=True, hide_input_in_errors=True
+    )
 
     database_url: str = f"sqlite:///{ROOT / '.receiptor' / 'local.sqlite3'}"
     frontend_origin: str = "http://localhost:3000"
@@ -30,7 +34,7 @@ class Settings(BaseSettings):
     openrouter_api_key: SecretStr | None = None
     openrouter_vision_model: str = ""
     openrouter_text_model: str = ""
-    ai_primary_provider: str = "gemini"
+    ai_primary_provider: Literal["gemini", "groq", "openrouter"] = "gemini"
     ai_fallback_providers: str = "groq,openrouter"
     ai_free_tier_confirmed: bool = False
     ai_allow_paid_models: bool = False
@@ -38,12 +42,41 @@ class Settings(BaseSettings):
     ai_workspace_call_cap: int = Field(16, ge=0, le=100)
     supabase_url: str = ""
     supabase_service_role_key: SecretStr | None = None
-    supabase_receipts_bucket: str = "receipts"
+    supabase_receipts_bucket: str = Field("receipts", pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+
+    @field_validator("gemini_model", mode="before")
+    @classmethod
+    def normalize_gemini_model(cls, value):
+        return value.strip().removeprefix("models/") if isinstance(value, str) else value
+
+    @field_validator(
+        "gemini_model",
+        "groq_vision_model",
+        "groq_text_model",
+        "openrouter_vision_model",
+        "openrouter_text_model",
+    )
+    @classmethod
+    def validate_model_id(cls, value):
+        value = value.strip()
+        if value and any(
+            not segment
+            or segment in {".", ".."}
+            or any(not (char.isascii() and (char.isalnum() or char in "_.~:-")) for char in segment)
+            for segment in value.split("/")
+        ):
+            raise ValueError("Use a pinned provider model ID")
+        return value
 
     @model_validator(mode="after")
     def validate_public_mode(self):
         if self.ai_allow_paid_models:
             raise ValueError("This release only supports free AI routes")
+        if any(
+            provider.strip() not in {"", "gemini", "groq", "openrouter"}
+            for provider in self.ai_fallback_providers.split(",")
+        ):
+            raise ValueError("AI fallback providers must be gemini, groq or openrouter")
         if self.public_mode and (
             not self.database_url.startswith(("postgres://", "postgresql://", "postgresql+psycopg://"))
             or not self.frontend_origin.startswith("https://")
@@ -51,6 +84,15 @@ class Settings(BaseSettings):
             or not self.supabase_service_role_key
         ):
             raise ValueError("Public mode requires PostgreSQL, private Supabase storage and an HTTPS origin")
-        if not self.frontend_origin.startswith(("http://", "https://")) or "*" in self.frontend_origin:
+        origin = urlsplit(self.frontend_origin)
+        if (
+            origin.scheme not in ("http", "https")
+            or not origin.hostname
+            or origin.username is not None
+            or origin.path
+            or origin.query
+            or origin.fragment
+            or "*" in self.frontend_origin
+        ):
             raise ValueError("Set one explicit frontend origin")
         return self

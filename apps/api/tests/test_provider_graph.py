@@ -38,6 +38,17 @@ def test_mock_rate_limit_and_timeout_fall_back_with_real_usage_accounting(tmp_pa
     )
     pool = ProviderPool(configuration, db)
     calls = []
+    metadata = {
+        "gemini": {
+            "fixture-gemini": {
+                "supportedGenerationMethods": ["generateContent"],
+                "inputTokenLimit": 16384,
+                "outputTokenLimit": 8192,
+            }
+        },
+        "groq": {"fixture-groq": {"id": "fixture-groq", "context_window": 131072}},
+    }
+    monkeypatch.setattr(pool, "discover", lambda route: (metadata[route.provider], None))
 
     def fake_request(route, schema, prompt, pages):
         calls.append(route.provider)
@@ -92,7 +103,58 @@ def test_zero_paid_or_unconfirmed_route_and_atomic_global_budget(tmp_path, monke
             200, json=catalog, request=httpx.Request("GET", "https://openrouter.ai")
         ),
     )
-    assert not pool.eligible(Route("openrouter", "demo/vision:free", "mock", True))
+    assert (
+        pool.capability_issue(Route("openrouter", "demo/vision:free", "mock", True))
+        == "model_not_confirmed_free"
+    )
+
+
+def test_catalog_is_cached_and_groq_uses_ocr_for_long_pdf_and_text_for_queries(tmp_path, monkeypatch):
+    config, db, workspace = workspace_db(tmp_path, groq_api_key="mock", groq_vision_model="fixture/vision")
+    pool = ProviderPool(config, db)
+    discoveries, calls = [], []
+
+    def discover(url, *, headers, timeout):
+        discoveries.append(url)
+        assert headers == {"Authorization": "Bearer mock"}
+        return httpx.Response(200, json={"data": [{"id": "fixture/vision", "context_window": 131072}]})
+
+    def complete(route, schema, prompt, pages):
+        assert route.model == "fixture/vision" and not route.vision and not pages
+        calls.append(prompt)
+        return '{"document_kind": "receipt"}', {}
+
+    monkeypatch.setattr(httpx, "get", discover)
+    monkeypatch.setattr(pool, "request", complete)
+    pages = [Page(index, b"mock", 8, 8, "") for index in range(1, 6)]
+    assert pool.generate(
+        workspace, None, Extraction, "Extract", pages, [{"page": 5, "text": "Total"}], "extract"
+    )[0]
+    assert pool.generate(workspace, None, Extraction, "Query", [], [], "assistant")[0]
+    assert discoveries == ["https://api.groq.com/openai/v1/models"]
+    assert "Page 5: Total" in calls[0] and calls[1] == "Query"
+    with db.session() as session:
+        record = session.scalar(select(Usage).where(Usage.purpose == "extract"))
+        assert record.data["fallback_reason"] == "vision_page_limit"
+
+
+def test_long_backoff_skips_repeated_calls_for_model(tmp_path, monkeypatch):
+    config, db, workspace = workspace_db(tmp_path, gemini_api_key="mock", gemini_model="fixture")
+    pool = ProviderPool(config, db)
+    monkeypatch.setattr(pool, "capability_issue", lambda *args: None)
+    calls = []
+
+    def complete(*args):
+        calls.append(1)
+        raise failure(429, {"retry-after": "90"})
+
+    monkeypatch.setattr(pool, "request", complete)
+    for _ in range(2):
+        assert pool.generate(workspace, None, Extraction, "test", [], [], "assistant") == (
+            None,
+            "rate_limited",
+        )
+    assert len(calls) == 1
 
 
 def test_conditionally_rereads_once_and_requires_independent_evidence(monkeypatch):
