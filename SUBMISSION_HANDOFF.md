@@ -1,10 +1,10 @@
 # Receiptor AI submission handoff
 
-**Source** [ashutosh-tanguria/edvince-hackathon](https://github.com/ashutosh-tanguria/edvince-hackathon)
+**Source** [ashutosh-tanguria/Receiptor-AI-EdvinceHack](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack)
 
-**Public app** Awaiting owner deployment and live smoke. Use [the deployment guide](docs/DEPLOYMENT.md) when the service accounts are ready.
+**Public app** [Vercel](https://receiptor-ai-xi.vercel.app) and [Render API readiness](https://receiptor-api.onrender.com/ready).
 
-**Engineering revision** See the [current checkpoint](BUILD_STATUS.md). After deploying, record the exact service revisions and verified public URLs in the owner’s submission.
+**Engineering revision** Both existing hosts deployed [`86f986f`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/86f986f). See [build status](BUILD_STATUS.md).
 
 **Deadline** Sunday, December 13, 2026 at 21:00 IST. Target 19:30 IST. Verify registration and keep links accessible through results. [Official event](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026), [Official PS-02](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2), [Official rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules).
 
@@ -20,7 +20,7 @@
 | Spending questions and receipt citations | Local and live Gemini question interpretation, deterministic totals and clickable citations passed | Pending public verification |
 | CSV or PDF report | Both formats passed shared snapshot fingerprint and totals checks | Pending |
 
-The local release adds payment reconciliation, shared bill splitting, multiple payers, fund accounting, settlements, group export and a mobile share target. Telegram is optional and its pairing, webhook and polling have simulated coverage. Live bot and physical-device checks remain open. The configured hosted PostgreSQL connection passed a read-only probe. Hosted migrations, live judge workflows, the demo recording and submission await the owner release gate. Open the [local workspace](http://localhost:3000) and use the [release evidence](docs/evidence/release/README.md).
+Payment evidence remains outside outgoing spending. Signed Telegram capture and the final-outcome outbox have simulated coverage. Live delivery requires a receipt from the existing paired private chat. Render Free can delay background work until the next wake-up. The demo recording, physical-device QA and submission remain open. [Release evidence](docs/evidence/release/README.md)
 
 ## Short description
 
@@ -48,9 +48,9 @@ For a local rehearsal, open [the local app](http://localhost:3000), choose **Try
 - [x] Verify a free provider with live synthetic inputs and record the model.
 - [x] Provision and verify the private Supabase Storage bucket.
 - [x] Verify that the configured PostgreSQL URI opens a read-only connection.
-- [ ] Authorize public release, apply hosted schema migrations, and deploy the API and frontend using eligible accounts.
+- [x] Deploy the update to the existing Render and Vercel services.
 - [ ] Run the hosted smoke with `--require-hosted`; verify the deployed URLs, free-host cold start and source access in incognito.
 - [x] Record the paired model evaluation on the synthetic development fixtures.
-- [ ] Update the final gate status and link the deployed revision.
+- [ ] Send one synthetic receipt as a photo to the existing paired Telegram bot. Confirm that one formatted outcome arrives with receipt and workspace buttons.
 - [ ] Record and publish the demo video within three minutes.
 - [ ] Submit once through the registered owner account and verify confirmation before the deadline.
