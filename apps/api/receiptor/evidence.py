@@ -208,7 +208,7 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
     fields = {}
     for name in FIELDS:
         field = getattr(extraction, name)
-        if field is None and name in ("subtotal", "tax"):
+        if field is None and name in MONEY_FIELDS and name != "total":
             readings = [(value, line) for value, line in candidates.get(name, []) if good_line(line)]
             if readings and all(same(name, readings[0][0], value) for value, _ in readings):
                 printed, line = readings[0]

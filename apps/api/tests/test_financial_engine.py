@@ -88,6 +88,9 @@ def test_missing_model_breakdown_cannot_hide_printed_total_mismatch():
     assert fields["total"]["value"] == "580.00"
     assert fields["tax"]["value"] == "0.00" and fields["tax"]["evidence_ref"] == "2"
     assert result["expected"] == "500.00" and "TOTAL_MISMATCH" in result["flags"]
+    with_shipping = [*lines, source("Shipping: 80.00", 4)]
+    itemized = match_fields(claims, with_shipping, "model")
+    assert finance(itemized, supported_metadata(claims, itemized, with_shipping))["arithmetic"] == "pass"
     no_tax = match_fields(claims, [lines[0], lines[2]], "model")
     assert no_tax["tax"]["value"] is None
 
