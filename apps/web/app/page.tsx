@@ -314,7 +314,7 @@ function App() {
         {success && <Notice tone="success">{success}</Notice>}
         {pending > 0 && <div className="live-strip"><Spinner label={`${pending} ${pending === 1 ? "receipt" : "receipts"} processing`}/></div>}
         {!snapshot ? <Spinner label="Connecting to the receipt service…"/> :
-          section === "overview" ? <Overview snapshot={snapshot} proof={id => void showProof(id)} filter={value => {setCategory(value);go("ledger");}} open={open} goInbox={() => go("inbox")}/> :
+          section === "overview" ? <Overview snapshot={snapshot} demo={work.demo} proof={id => void showProof(id)} filter={value => {setCategory(value);go("ledger");}} open={open} goInbox={() => go("inbox")}/> :
           section === "inbox" ? <Inbox rows={snapshot.rows} upload={files => void upload(files)} busy={busy} demo={work.demo} outcomes={outcomes} open={open}/> :
           section === "studio" ? <Studio receipt={receipt} rows={snapshot.rows} loading={receiptLoading} error={receiptError} token={work.token}
             open={open} save={saveReceipt} retry={retry}

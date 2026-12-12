@@ -114,18 +114,39 @@ function SpendingChart({snapshot, filter}: {snapshot: Snapshot; filter: (categor
   </section>;
 }
 
-export function Overview({snapshot, proof, filter, open, goInbox}: {
+const demoCases = [
+  {file: "cropped_total.png", title: "A total missing from the crop", detail: "See which fields are readable when the total is missing."},
+  {file: "hotel_fr.pdf", title: "A hotel invoice in euros", detail: "Follow the printed total to its historical exchange rate."},
+  {file: "duplicate_exact.png", title: "An exact repeat", detail: "See the copy and the original behind the exclusion."},
+];
+
+function DemoGuide({rows, open}: {rows: Row[]; open: (id: string) => void}) {
+  return <section className="panel demo-guide" aria-label="Explore the Chaos Pack">
+    <div className="panel-head"><div><h2>Explore the Chaos Pack</h2><p>Receiptor processes these synthetic documents using OCR and rules. Historical FX uses live reference rates.</p></div></div>
+    <div className="demo-cases">{demoCases.map(({file, title, detail}) => {
+      const row = rows.find(item => item.filename === file);
+      return row && <button key={file} className="demo-case" onClick={() => open(row.id)}>
+        <div><strong>{title}</strong><small>{detail}</small></div><ArrowUpRight size={16} aria-hidden="true"/>
+      </button>;
+    })}</div>
+  </section>;
+}
+
+export function Overview({snapshot, proof, filter, open, goInbox, demo}: {
   snapshot: Snapshot; proof: (id: Inclusion) => void; filter: (category: string) => void; open: (id: string) => void; goInbox: () => void;
+  demo: boolean;
 }) {
   const active = snapshot.rows.filter(row => row.inclusion !== "verified" && row.inclusion !== "outside_period");
   const calls = snapshot.usage;
+  const timedCalls = calls.flatMap(call => call.ms == null ? [] : [call.ms]);
   return <div className="stack">
     <Totals snapshot={snapshot} proof={proof}/>
+    {demo && <DemoGuide rows={snapshot.rows} open={open}/>}
     <div className="overview-grid">
       <SpendingChart snapshot={snapshot} filter={filter}/>
       <section className="panel"><div className="panel-head"><div><h2>Review activity</h2><p>Receipts with open items</p></div><FileSearch size={18}/></div>
         {active.length ? <div className="activity-list">{active.slice(-5).reverse().map(row => <button className="activity" key={row.id} onClick={() => open(row.id)}>
-          <div><strong>{row.merchant || row.filename}</strong><small>{row.date ?? row.filename}</small></div><Status row={row}/><ChevronRight size={15}/></button>)}</div> :
+          <div><strong>{row.merchant || row.filename}</strong><small>{row.duplicates.length ? row.filename : row.date ?? row.filename}</small></div><Status row={row}/><ChevronRight size={15}/></button>)}</div> :
           <Empty title={snapshot.rows.length ? "Review is up to date" : "No receipts to review"} message={snapshot.rows.length ? "All in-period receipts are verified." : "Upload source documents to see review items."}/>}
         <div className="panel-foot"><button className="text-button" onClick={goInbox}>Open inbox <ArrowRight size={15}/></button></div>
       </section>
@@ -139,6 +160,8 @@ export function Overview({snapshot, proof, filter, open, goInbox}: {
     <section className="panel"><div className="panel-head"><div><h2>Trust Meter</h2><p>Recorded calls in this workspace</p></div><ChartNoAxesColumn size={18}/></div>
       <div className="kv"><p>Extraction attempts <strong>{calls.filter(call => call.purpose === "extract").length}</strong></p>
         <p>Targeted rereads <strong>{calls.filter(call => call.purpose === "verify").length}</strong></p>
+        {!!calls.length && <p>Attempts after fallback or retry <strong>{calls.filter(call => call.fallback_reason).length}</strong></p>}
+        {!!timedCalls.length && <p>Mean recorded call time <strong>{Math.round(timedCalls.reduce((sum, ms) => sum + ms, 0) / timedCalls.length).toLocaleString()} ms</strong></p>}
         <p>Source-backed critical fields <strong>{snapshot.evidence_counts.source_backed} / {snapshot.evidence_counts.evaluated}</strong></p>
         <p>Model route <strong>{calls.length ? [...new Set(calls.map(call => call.provider))].join(", ") : "No model calls"}</strong></p></div>
     </section></div>

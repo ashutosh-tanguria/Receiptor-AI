@@ -15,7 +15,7 @@ export type Row = {
   flags: string[]; duplicates: Candidate[];
   job: { id: string; state: string; progress: string; attempt: number; error: string | null };
 };
-export type Usage = { provider: string; model: string; actual_model?: string; purpose: string; status: string; ms?: number };
+export type Usage = { provider: string; model: string; actual_model?: string; purpose: string; status: string; ms?: number; fallback_reason?: string | null };
 export type Snapshot = {
   fingerprint: string; currency: string; period_start: string | null; period_end: string | null;
   rows: Row[]; counts: Record<Inclusion, number>; totals: Record<"verified" | "provisional" | "refunds", string>;
@@ -90,7 +90,10 @@ export async function api(path: string, token?: string, init: RequestInit = {}):
   }
   if (!response.ok) {
     const error = await response.json().catch(() => ({})) as { message?: string };
-    throw new ApiError(error.message ?? `Request failed (${response.status}).`, response.status);
+    const unavailable = [502, 503, 504].includes(response.status);
+    throw new ApiError(error.message ?? (unavailable
+      ? "The receipt service is waking up or temporarily unavailable. Try again in a moment."
+      : `Request failed (${response.status}).`), response.status);
   }
   return response;
 }

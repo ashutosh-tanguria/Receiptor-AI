@@ -1,8 +1,8 @@
 "use client";
 
-import { ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, FileScan, FileText, LocateFixed, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, FileScan, FileText, LocateFixed, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { api, categories, currencyText, fieldLabels, formatFlag, stages, type Field, type Receipt, type Row } from "./domain";
+import { api, categories, currencyText, download, fieldLabels, formatFlag, stages, type Field, type Receipt, type Row } from "./domain";
 import { Empty, Notice, Spinner, Status } from "./ui";
 
 type Props = {
@@ -18,6 +18,14 @@ function DocumentPane({receipt, token, selected, page, setPage}: {
   const [source, setSource] = useState<{ url: string; key: string; width: number; height: number } | null>(null);
   const [failed, setFailed] = useState("");
   const [zoom, setZoom] = useState(1);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
+  async function getOriginal() {
+    setDownloading(true); setDownloadError("");
+    try { await download(`/api/receipts/${receipt.id}/original`, token, receipt.filename); }
+    catch (error) { setDownloadError(error instanceof Error ? error.message : "The original could not be downloaded."); }
+    finally { setDownloading(false); }
+  }
   const key = `${receipt.id}:${receipt.revision}:${page}`;
   useEffect(() => {
     const controller = new AbortController();
@@ -38,7 +46,11 @@ function DocumentPane({receipt, token, selected, page, setPage}: {
   const dimension = shown?.width && shown?.height ? [shown.width, shown.height] : null;
   const box = hit?.box;
   return <section id="receipt-original" className="panel original">
-    <div className="panel-head"><div className="file-heading"><FileScan size={19}/><div><h2>Original source</h2><p>{receipt.filename}</p></div></div></div>
+    <div className="panel-head"><div className="file-heading"><FileScan size={19}/><div><h2>Original source</h2><p>{receipt.filename}</p></div></div>
+      <button className="icon-button" aria-label="Download original" title="Download original" onClick={() => void getOriginal()} disabled={downloading}>
+        <ArrowDownToLine size={17}/></button>
+    </div>
+    {downloadError && <Notice>{downloadError}</Notice>}
     <div className="preview-tools">
       <div><button className="icon-button" aria-label="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft size={16}/></button>
         <span>Page {page} of {receipt.pages}</span><button className="icon-button" aria-label="Next page" disabled={page >= receipt.pages} onClick={() => setPage(page + 1)}><ChevronRight size={16}/></button></div>
@@ -157,7 +169,7 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
           {receipt.job.state === "retryable" && <button className="button secondary small" disabled={busy} onClick={() => retry(receipt.id)}><RotateCcw size={14}/> Retry receipt</button>}</div>
       </Notice>}
       <div className="studio-grid">
-        <DocumentPane receipt={receipt} token={token} selected={selected} page={page}
+        <DocumentPane key={receipt.id} receipt={receipt} token={token} selected={selected} page={page}
           setPage={newPage => setSelection({id: receipt.id, field: selected, page: newPage})}/>
         <FieldsPane key={`${receipt.id}:${receipt.revision}`} receipt={receipt} save={save} busy={busy} choose={choose} selected={selected}/>
       </div>

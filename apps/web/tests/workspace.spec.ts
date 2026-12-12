@@ -30,6 +30,11 @@ test("desktop mixed batch, verification, proof, query and CSV from fresh local w
   await inboxRow.getByRole("button", {name:/clean_gst.png/}).first().click();
   await expect(page.getByLabel("Printed total", { exact: true })).toHaveValue("850.00");
   await expect(page.locator(".source-box")).toBeVisible();
+  const originalDownloaded = page.waitForEvent("download");
+  await page.getByRole("button", {name: "Download original"}).click();
+  const original = await originalDownloaded;
+  expect(original.suggestedFilename()).toBe("clean_gst.png");
+  expect(readFileSync((await original.path())!)).toEqual(readFileSync(fixture("clean_gst.png")));
   await page.getByRole("button", { name:"Show Printed tax evidence" }).click();
   await expect(page.locator(".preview-caption")).toContainText("GST inclusive");
   await screenshot(page, "desktop-studio.png");
@@ -102,6 +107,12 @@ test("tablet demo, interactive chart and persistent dark appearance", async ({pa
   await page.getByRole("button",{name:"Try the Chaos Pack"}).click();
   await expect(page.getByRole("heading",{name:"Spending overview"})).toBeVisible();
   await expect(page.getByRole("button",{name:"View inbox"})).toBeEnabled();
+  await expect(page.getByRole("heading", {name:"Explore the Chaos Pack"})).toBeVisible();
+  await page.getByRole("button", {name:/A total missing from the crop/}).click();
+  await expect(page.getByRole("heading",{name:"Verification Studio"})).toBeVisible();
+  await expect(page.getByText("Missing total", {exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Open menu"}).click();
+  await page.getByRole("button",{name:"Overview",exact:true}).click();
   await expect(page.getByRole("button",{name:"View verified spending proof"})).toBeVisible();
   await page.getByRole("button",{name:"Date",exact:true}).click();
   await expect(page.getByRole("button",{name:"Date",exact:true})).toHaveAttribute("aria-pressed","true");

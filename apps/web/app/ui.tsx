@@ -63,7 +63,7 @@ export function Landing({onStart, waiting, error, hydrating = false}: {
           <button className="button primary" onClick={() => onStart(false)} disabled={waiting || hydrating}>Start workspace <ArrowRight size={17}/></button>
           <button className="button secondary" onClick={() => onStart(true)} disabled={waiting || hydrating}>Try the Chaos Pack</button>
         </div>
-        {waiting && <Spinner label="Opening your workspace…"/>}
+        {waiting && <Spinner label="Connecting to the receipt service. The first connection may take a minute."/>}
         {error && <Notice>{error}</Notice>}
         <p className="privacy-copy">Use synthetic or permitted sample documents. Configured AI providers may process workspace uploads.</p>
       </section>
