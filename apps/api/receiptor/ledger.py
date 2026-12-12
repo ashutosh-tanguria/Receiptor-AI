@@ -15,7 +15,7 @@ from .fx import convert, fx_key, identity
 from .payments import reconciliation
 from .schema import number
 
-POLICY = "receiptor-4"
+POLICY = "receiptor-5"
 TOTALS = (
     "verified",
     "provisional",
@@ -236,9 +236,38 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
         )
     linked = reconciliation(session, workspace, rows, result, details=include_reconciliation)
     by_expense = {expense["id"]: expense for expense in linked["expenses"]}
+    payment_reviews = {}
+    reviewed_payments = set()
+    for payment in linked["payments"]:
+        for source in payment["sources"]:
+            if receipt_id := source.get("receipt_id"):
+                if source.get("reviewed_source_readings"):
+                    reviewed_payments.add(receipt_id)
+                payment_reviews[receipt_id] = (
+                    payment_reviews.get(receipt_id, False)
+                    or bool(source["issues"])
+                    or "conflicting_reference" in payment["issues"]
+                    or payment["state"] == "stale"
+                )
     for row in result:
         expense = by_expense.get(row["id"], {})
         row.update({field: expense.get(field) for field in ("paid", "due", "payment_state")})
+        payment_review = payment_reviews.get(row["id"], True) or any(
+            flag in ("CONFLICT_TOTAL", "CONFLICT_CURRENCY", "CONFLICT_DATE") for flag in row["flags"]
+        )
+        if row["document_kind"] in ("payment", "history") and row["inclusion"] == "payment_held":
+            row["payment_evidence"] = (
+                "review" if payment_review else "reviewed" if row["id"] in reviewed_payments else "supported"
+            )
+            if not payment_review:
+                row["flags"] = []
+        row["needs_review"] = (
+            row["inclusion"] in ("unknown", "provisional", "possible_duplicate", "fx_pending")
+            or row["inclusion"] == "payment_held"
+            and row.get("payment_evidence") not in ("supported", "reviewed")
+            or row["inclusion"] == "verified"
+            and row["tax_evidence"] in ("conflict", "partial")
+        )
     snapshot = snapshot_result(workspace, result, counts, arithmetic_total)
     snapshot["reconciliation_summary"] = {
         "reconciled": sum(
@@ -299,7 +328,7 @@ def snapshot_result(workspace: Workspace, rows: list[dict], counts: dict, arithm
         if row["inclusion"] != "verified":
             continue
         amount = Decimal(row["converted"])
-        for grouped, label in ((by_category, row["category"]), (by_date, row["date"])):
+        for grouped, label in ((by_category, row["category"] or "Uncategorized"), (by_date, row["date"])):
             grouped[label] = grouped.get(label, Decimal(0)) + amount
     series = {
         "categories": [
@@ -316,7 +345,7 @@ def snapshot_result(workspace: Workspace, rows: list[dict], counts: dict, arithm
         "rows": rows,
         "counts": counts,
         "series": series,
-        "dashboard": dashboard_data(rows, workspace.currency, counts),
+        "dashboard": dashboard_data(rows, workspace.currency),
         "fingerprint": fingerprint,
         "totals": {key: rounded(amount, workspace.currency) for key, amount in arithmetic_total.items()},
     }

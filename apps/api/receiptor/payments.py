@@ -12,7 +12,7 @@ from pydantic import Field, StringConstraints
 from sqlalchemy import select
 
 from .db import PaymentDecision, PaymentImport, digest
-from .evidence import AMOUNT, SYMBOLS, good_line, parse_amount, simplify, source_date
+from .evidence import good_line, parse_amount, payment_money_claims, simplify, source_date
 from .finance import rounded, units
 from .schema import StrictModel, exponent, number
 
@@ -23,7 +23,6 @@ REF = re.compile(
     re.IGNORECASE,
 )
 TRANSFER_NAME = re.compile(r"^(?:paid to|sent to|received from|payee|merchant)\s*:?\s+(.+)$", re.IGNORECASE)
-AMOUNT_LABEL = re.compile(r"^(?:amount(?: paid)?|payment amount)\s*:?\s+", re.IGNORECASE)
 
 
 class CSVInput(StrictModel):
@@ -51,16 +50,6 @@ class ReconcileInput(StrictModel):
 def one(values):
     present = {value for value in values if value is not None}
     return next(iter(present)) if len(present) == 1 else None
-
-
-def currency_in(text):
-    codes = {
-        code
-        for code in re.findall(r"\b[A-Z]{3}\b", text.upper())
-        if code != "ALL" and exponent(code) is not None
-    }
-    codes.update(code for symbol, code in SYMBOLS.items() if symbol in text)
-    return one(codes)
 
 
 def status_of(text):
@@ -160,28 +149,25 @@ def extract_record(lines, receipt_id, filename, *, history):
             states.append((state, line))
         if direction != "unknown":
             directions.append((direction, line))
-        label = AMOUNT_LABEL.match(original)
-        currency = currency_in(original)
-        if currency and re.match(r"^(?:currency|devise)\b", text):
-            currencies.append((currency, line))
-        if label or currency and not day and not transfer and (history or not states or state == "unknown"):
-            residual = original[label.end() :] if label else original
-            tokens = AMOUNT.findall(residual)
-            if len(tokens) == 1 and (amount := amount_of(tokens[0], currency)) is not None:
-                claims.append(((currency, abs(amount)), line))
-        elif (
+        if declared := re.fullmatch(r"(?:currency|devise)\s*:?\s*([A-Z]{3})", original, re.IGNORECASE):
+            code = declared[1].upper()
+            if exponent(code) is not None and code != "ALL":
+                currencies.append((code, line))
+        if (
             history
             and not (day or transfer or state != "unknown" or direction != "unknown")
             and re.match(r"^[\w][\w .&'’()/-]{1,100}$", original)
         ):
             loose_names.append((original, line))
-    claim = one(value for value, _ in claims)
-    currency, amount = claim or (None, None)
-    printed = one(value for value, _ in currencies)
-    if printed and currency and printed != currency:
-        currency = None
-    elif printed and currency is None and amount is not None and not (amount % units(printed)):
-        currency = printed
+    for (code, raw), line in payment_money_claims(lines, history=history):
+        if (amount := amount_of(raw, code)) is not None:
+            claims.append((abs(amount), line))
+            if code:
+                currencies.append((code, line))
+    amount = one(value for value, _ in claims)
+    currency = one(value for value, _ in currencies)
+    if amount is not None and currency and amount % units(currency):
+        amount = None
     name_candidates = names or loose_names
     refs_for_fields = {}
     for field, candidates in (
@@ -193,7 +179,7 @@ def extract_record(lines, receipt_id, filename, *, history):
         ("direction", directions),
         ("reference", refs),
     ):
-        if one(value for value, _ in candidates) is not None:
+        if one(value for value, _ in candidates) is not None and (field != "amount" or amount is not None):
             refs_for_fields[field] = list(dict.fromkeys(line["id"] for _, line in candidates))
     return payment_record(
         f"{receipt_id}:{lines[0]['id']}",
@@ -219,7 +205,8 @@ def extract_record(lines, receipt_id, filename, *, history):
 def extract_document(receipt, document, kind):
     lines = [line for line in receipt.evidence if good_line(line)]
     if kind == "payment" and lines:
-        return [extract_record(lines, receipt.id, document.name, history=False)]
+        record = extract_record(lines, receipt.id, document.name, history=False)
+        return [reviewed_payment(record, getattr(receipt, "fields", {}))]
     if kind != "history":
         return []
     blocks = []
@@ -234,6 +221,38 @@ def extract_document(receipt, document, kind):
     if block:
         blocks.append(block)
     return [extract_record(block, receipt.id, document.name, history=True) for block in blocks[:MAX_ROWS]]
+
+
+def reviewed_payment(record, fields):
+    reviewed = {
+        key: field["value"]
+        for key, name in (
+            ("date", "date"),
+            ("amount", "total"),
+            ("currency", "currency"),
+            ("merchant", "merchant"),
+        )
+        if (field := fields.get(name, {})).get("source_kind") == "human"
+    }
+    if not reviewed:
+        return record
+    original = {key: record[key] for key in reviewed}
+    record.update(reviewed)
+    amount = number(record["amount"])
+    code = record["currency"]
+    if amount is not None and (not amount or code and abs(amount) % units(code)):
+        amount = None
+    record["amount"] = (
+        rounded(abs(amount), code)
+        if code and amount is not None
+        else str(abs(amount))
+        if amount is not None
+        else None
+    )
+    record["issues"] = [issue for issue in record["issues"] if issue not in ("date", "amount", "currency")]
+    record["issues"].extend(key for key in ("date", "amount", "currency") if not record[key])
+    record["reviewed_source_readings"] = original
+    return record
 
 
 def csv_payment_rows(body: CSVInput, batch_id: str):

@@ -259,6 +259,35 @@ function App() {
     finally { if (activeReceipt.current === id) setReceiptLoading(false); }
   }
   useEffect(() => {
+    if (!token) return;
+    const url = new URL(window.location.href);
+    const receiptId = url.searchParams.get("receipt");
+    const target = url.searchParams.get("section")?.toLowerCase().replace(/^verify$/, "studio");
+    if (!receiptId && !target) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      url.searchParams.delete("receipt");
+      url.searchParams.delete("section");
+      window.history.replaceState(window.history.state, "", url);
+      if (receiptId && /^[a-f0-9-]{36}$/i.test(receiptId)) {
+        activeReceipt.current = receiptId;
+        setSection("studio");
+        setReceiptLoading(true);
+        json<Receipt>(`/api/receipts/${receiptId}`, token).then(data => {
+          if (active && activeReceipt.current === receiptId) setReceipt(data);
+        }).catch(err => {
+          if (active && activeReceipt.current === receiptId) setReceiptError(readableError(err));
+        }).finally(() => {
+          if (active && activeReceipt.current === receiptId) setReceiptLoading(false);
+        });
+      } else {
+        const destination = sections.find(item => item.id === target);
+        if (destination) setSection(destination.id);
+      }
+    }, 0);
+    return () => {active = false; window.clearTimeout(timer);};
+  }, [token]);
+  useEffect(() => {
     if (!receipt || !snapshot || !token || section !== "studio") return;
     const latest = snapshot.rows.find(row => row.id === receipt.id);
     if (!latest || latest.revision === receipt.revision && latest.job.state === receipt.job.state &&

@@ -24,7 +24,7 @@
 
 **Edvinci AI Hackathon 2026 · AI for Work · PS-02 · Solo project**
 
-By **Ashutosh Tanguria, IIT Kharagpur** · **Locally verified release.** Public deployment and live Telegram verification are pending. [Official problem statement](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2)
+By **Ashutosh Tanguria, IIT Kharagpur**. [Live app](https://receiptor-ai-xi.vercel.app) · [API health](https://receiptor-api.onrender.com/health) · [Official problem statement](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2)
 
 ## Why Receiptor AI
 
@@ -63,7 +63,7 @@ Screenshots use synthetic data from the local production build. Mobile views wer
 | **Payment reconciliation** | Review supported payment confirmations and dated history screenshots, preview mapped statement CSV imports, and confirm, reject or unlink payment matches. Track partial debits or link explicit refund evidence to a verified credit note. |
 | **Shared expenses** | Allocate verified receipts or manual expenses to groups. Split equally, by exact amounts, percentages, weights or selected items. Record multiple payers, advances, fund-funded payments, reimbursements, returns, and pending or confirmed settlements. |
 | **Assistant and reports** | Ask scoped spending, payment and group questions with receipt references where applicable. Download workspace or group CSV and PDF statements with snapshot fingerprints. |
-| **Mobile and Telegram** | Use a phone file picker or compatible installed-browser share target. The offline shell shows a reconnect screen. Optional private Telegram pairing supports document capture, submission status and workspace CSV delivery. |
+| **Mobile and Telegram** | Use a phone file picker or compatible installed-browser share target. The offline shell shows a reconnect screen. Private Telegram pairing supports document capture, financial notifications, group balances and authorized workspace CSV delivery. |
 
 ## Architecture
 
@@ -194,6 +194,20 @@ See the full [environment template](.env.example) and [owner setup guide](OWNER_
 3. Create a group in **Shared expenses**, allocate the receipt and record a partial settlement. Compare the group balances with the group CSV or PDF.
 4. In **Assistant**, ask **How much did I spend on food?** and open a cited receipt. In **Reports**, download the workspace statement and compare the snapshot fingerprint. [Bundled sample files](fixtures/samples)
 
+### Financial verification
+
+Receiptor automatically verifies an eligible expense when the merchant, date, currency and printed total have independent OCR or PDF evidence, available arithmetic checks pass, duplicate decisions are resolved and a valid historical rate is available. A missing breakdown is labeled unavailable. Conflicting amounts and genuinely ambiguous claims stay in review. LangGraph can request one targeted model reread. A replacement needs independent source evidence.
+
+Category and tax have their own status. A receipt may be financially verified with an inferred category or appear under **Uncategorized**. Missing tax stays unknown. **Verification Studio** shows the acceptance reason and evidence in the receipt history, and accepts audited corrections. Confirmations and transaction histories remain payment evidence. Incoming credits stay outside spending, and a confirmed link to a refund credit note never reduces the ledger twice. Older unresolved payment screenshots can use **Reread payment source** to run the updated OCR on the saved original.
+
+### Telegram notifications
+
+Open **Capture → Telegram notifications** to choose upload acknowledgements, processing started and results, financial updates, review alerts, reconciliation, shared expenses or AI usage alerts. Processing-start notices and summaries are opt-in. Spending summaries use the selected workspace reporting period and deliver daily at 09:00 or weekly on Mondays at 09:00 in the selected time zone. Quiet hours defer delivery. Delivery resumes when Render wakes and catches up with one current summary per due workspace. [Render Free hosting behavior](https://render.com/docs/free#spinning-down-on-idle)
+
+The existing durable worker batches committed events from web, mobile and Telegram intake and group and reconciliation mutations. The PostgreSQL outbox binds notifications to the original private pairing, uses stable event IDs, checks revocation and current preferences before sending, and retries explicit transient failures and Telegram flood limits. An interrupted or ambiguous send is marked uncertain because Telegram does not offer sender-provided idempotency keys. Links use the app's normal workspace authorization. A receipt link opens the record in a browser session that already has its workspace access. [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage)
+
+Use `/start` to pair, `/help` for commands, `/status [receipt]` and `/pending` for processing or review, `/summary` for spending, `/groups` and `/balances` for shared expenses, `/report` for the workspace CSV, `/notifications` for preferences and `/disconnect` to revoke the pairing. AI usage alerts refer to model call caps.
+
 ### Telegram BotFather setup
 
 1. Open [@BotFather](https://t.me/BotFather), run `/newbot`, and choose a bot name and username. Put the token in the ignored root `.env` as `TELEGRAM_BOT_TOKEN`. Set `TELEGRAM_BOT_USERNAME` without the leading `@`.
@@ -203,10 +217,10 @@ See the full [environment template](.env.example) and [owner setup guide](OWNER_
    scripts/dev-ocr.sh uv --directory apps/api run --frozen python -m receiptor.telegram_poll
    ```
 
-3. In a standard workspace, open **Capture → Telegram capture**, create a pairing link, and press **Start** in the private bot chat within ten minutes.
-4. Send a synthetic JPG, PNG or PDF. Check the returned receipt reference with `/status <reference>`, inspect the workspace in the browser, and use `/report` for the workspace CSV. Disconnect from the chat with `/disconnect` or revoke pairing from the web workspace.
+3. In a standard workspace, open **Capture → Telegram**, create a pairing link, and press **Start** in the private bot chat within ten minutes.
+4. Send a synthetic JPG, PNG or PDF. Open the queued notification or check processing with `/status`, inspect the workspace in the browser, and use `/report` for the workspace CSV. Disconnect from the chat with `/disconnect` or revoke pairing from the web workspace.
 
-For authorized HTTPS hosting, stop polling before switching to webhook mode. Configure `TELEGRAM_WEBHOOK_SECRET` and register `/api/telegram/webhook` with the matching Telegram secret token. Live bot verification is pending. [Owner bot setup](OWNER_SETUP.md#optional-telegram-owner-setup) · [Telegram Bot API](https://core.telegram.org/bots/api)
+For authorized HTTPS hosting, stop polling before switching to webhook mode. Configure `TELEGRAM_WEBHOOK_SECRET` and register `/api/telegram/webhook` with the matching Telegram secret token. The hosted rollout preserves the existing bot registration and pairing. [Owner bot setup](OWNER_SETUP.md#optional-telegram-owner-setup) · [Telegram Bot API](https://core.telegram.org/bots/api)
 
 ## Technology stack and repository structure
 
@@ -241,7 +255,7 @@ Release verification on **December 12, 2026** passed **62 backend tests** and **
 | Evaluation | Actual result |
 | --- | --- |
 | Existing OCR regression over 11 synthetic documents | **48/48** labeled checks, **4/11** routed to review, **53** source references resolved, **0** inference calls. |
-| Six new synthetic layouts, local OCR | **35/37** labeled checks. One standalone rupee amount and its currency remained unresolved. |
+| Seven synthetic layouts, local OCR | **44/44** labeled checks with zero inference calls, including the previously unresolved wallet amount and a recreated INR 5,000 incoming credit. |
 | Live Gemini development benchmark over 11 synthetic receipts | **46/48** exact labeled fields in both arms. Single-pass used **11** calls and selective used **16**. |
 | Live Gemini comparison on three risk cases | Each strategy matched **11/11** labels and routed **3/3** to review. Single-pass used **3** calls, selective **6**, and always-verify **6**. The arms shared primary replies, yielding **9** actual requests. |
 | Live Gemini API smoke | **Two actual requests** extracted a synthetic ₹850 receipt and interpreted a cited question. The answer and CSV matched the workspace fingerprint. |
@@ -269,11 +283,11 @@ For a configured provider, `scripts/evaluate.py --mode discover` checks model me
 ## Deployment and release status
 
 1. Prepare a private Supabase bucket and PostgreSQL connection. Apply the versioned schema with `uv --directory apps/api run --frozen python -m receiptor.migrate` at authorized setup or let the API apply it on first startup.
-2. Configure the Render API using [render.yaml](render.yaml) or the [API Dockerfile](apps/api/Dockerfile). Set server secrets and `PUBLIC_MODE=true`. Automatic deploys are off in the blueprint.
+2. Configure the Render API using [render.yaml](render.yaml) or the [API Dockerfile](apps/api/Dockerfile). Set server secrets and `PUBLIC_MODE=true`. The blueprint enables automatic deploys from the linked branch. Startup applies the additive notification migration (version 8).
 3. Configure the Vercel frontend with `apps/web` as its root and set `NEXT_PUBLIC_API_BASE_URL` to the HTTPS API origin. Set the API’s `FRONTEND_ORIGIN` to the matching Vercel origin.
 4. After an authorized release, run hosted smoke with `--synthetic-only --require-hosted` against both public URLs. Verify readiness, production inference, private original downloads and cold-start recovery. [Full deployment commands](docs/DEPLOYMENT.md) · [Submission handoff](SUBMISSION_HANDOFF.md)
 
-Public hosting, hosted migrations, judge smoke, live Telegram with an authorized test bot, and native install/share testing on physical devices are pending. Local mobile emulation and simulated bot tests are recorded separately.
+See the latest build checkpoint for hosted release and notification verification. Browser tests use mobile emulation. Native install and share on physical devices remain unverified. [Build status](BUILD_STATUS.md)
 
 ### Known limitations
 

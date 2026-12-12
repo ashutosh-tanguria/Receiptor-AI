@@ -1,5 +1,20 @@
 # Receiptor AI build status
 
+## Automatic financial verification and Telegram release
+
+December 12, 2026, 21:22 IST. Started from `fe7ce92` on the deployed `main` branch. The existing production frontend returned HTTP 200 and the API readiness check reported configured AI, OCR and private storage before this release. [Frontend](https://receiptor-ai-xi.vercel.app) · [API readiness](https://receiptor-api.onrender.com/ready)
+
+| Check | Result |
+| --- | --- |
+| Financial acceptance | Evidence-backed receipts can enter verified totals without a category. The history records source references, arithmetic availability, duplicate checks and FX acceptance. Financial conflicts stay in review. Users can correct fields afterward. |
+| Payment evidence | Standalone rupee amounts use a bounded OCR crop and the payment-specific source parser. A recreated MintTransfer credit was read as INR 5,000 and excluded from outgoing spending. The exact screenshot was unavailable in the attachment. Eligible legacy screenshots can reread the stored original without model calls. |
+| Telegram | A workspace-scoped outbox batches uploads, job progress, review and financial updates, reconciliation, refunds, splits, contributions, settlements, balance changes and AI usage alerts. Delivery checks the current binding and preferences. It honors quiet hours and flood-limit delays. Daily and weekly summaries run in the existing worker when Render is awake. |
+| Backend and migration | `scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q` passed 64 tests, including synthetic image uploads and a simulated Telegram Bot API. PostgreSQL 18.7 upgraded from schema 7 to 8, preserved the legacy pairing, reapplied cleanly, enforced RLS and Data API grant restrictions, and delivered an outbox event to a test transport. Ruff lint and formatting passed. |
+| Frontend | Next.js lint, type checking and production build passed. Eight isolated local Chromium journeys passed, including mobile notification preferences and authorized receipt links. |
+| Layout evaluation | `scripts/dev-ocr.sh uv --directory apps/api run --frozen python ../../scripts/evaluate_document_layouts.py --synthetic-only` matched 44/44 labels across seven synthetic layouts using real OCR and zero model calls. [Redacted results](docs/evidence/release/automation-layouts.json) |
+
+Deployment uses the existing Render and Vercel services. The production Bot API delivery path requires a paired private chat. The automated notification checks used simulated Telegram responses and exercised rate limits, restart recovery, replay, revocation and ambiguous transport outcomes.
+
 ## Local release checkpoint
 
 December 12, 2026, 17:25 IST. GitHub confirmed `main` at [`9838a8f`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/9838a8f). Engineering checkpoints [`c1993fb`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/c1993fb) and [`d1cd9bb`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/d1cd9bb) were pushed in the same fast-forward. The owner target is December 13 at 19:30 IST and the official cutoff is 21:00 IST. [Official event and PS-02 requirements](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2)

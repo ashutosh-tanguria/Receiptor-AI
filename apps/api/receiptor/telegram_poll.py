@@ -29,7 +29,7 @@ def run(capture):
                 offset = update["update_id"] + 1
                 if reply:
                     try:
-                        capture.transport.deliver(reply)
+                        capture.deliver_reply(reply)
                     except RuntimeError:
                         print("A reply could not be delivered. The update was recorded.", flush=True)
             failures = 0

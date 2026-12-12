@@ -2,7 +2,7 @@
 
 import { ArrowDownToLine, Camera, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronRight, FileSearch, FileText, Fingerprint, ReceiptText, Search, Share2, Upload } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
-import { categories, currencies, currencyText, processingMessage, stages, statusLabels, type Inclusion, type Point, type Proof, type Row, type Snapshot, type UploadResult } from "./domain";
+import { categories, currencies, currencyText, needsReview, processingMessage, stages, statusLabels, type Inclusion, type Point, type Proof, type Row, type Snapshot, type UploadResult } from "./domain";
 import { Dialog, Empty, Notice, Spinner, Status } from "./ui";
 import { CategoryChart, DashboardMetrics, TrendChart } from "./analytics";
 
@@ -104,7 +104,7 @@ export function Ledger({snapshot, open, category, setCategory, goUpload}: {
       <th>Merchant</th><th>Date</th><th>Category</th><th className="numeric">Original amount</th><th className="numeric">{snapshot.currency} amount</th><th>Status</th>
     </tr></thead><tbody>{rows.map(row => <tr key={row.id}>
       <td><button className="file-link" onClick={() => open(row.id)}><ReceiptText size={16}/><span>{row.merchant || row.filename}<small>{row.merchant ? row.filename : "Merchant unresolved"}</small></span></button></td>
-      <td className="tabular">{row.date ?? "—"}</td><td className="category">{row.category ?? "—"}</td>
+      <td className="tabular">{row.date ?? "—"}</td><td className="category">{row.category ?? "Uncategorized"}</td>
       <td className="numeric tabular">{currencyText(row.total, row.currency)}</td>
       <td className="numeric tabular">{currencyText(row.converted, snapshot.currency, false)}</td><td><Status row={row}/></td>
     </tr>)}</tbody></table></div> : <Empty title={snapshot.rows.length ? "No matching receipts" : "Your ledger is empty"}
@@ -153,8 +153,7 @@ export function Overview({snapshot, proof, drill, open, goInbox, goInsights, goR
   snapshot: Snapshot; proof: (id: Inclusion) => void; drill: (point: Point, context: string) => void; open: (id: string) => void; goInbox: () => void; goInsights: () => void; goReconcile: () => void;
   demo: boolean;
 }) {
-  const active = snapshot.rows.filter(row => !["outside_period", "excluded", "processing"].includes(row.inclusion) &&
-    (row.inclusion !== "verified" || row.tax_evidence === "conflict" || row.tax_evidence === "partial"));
+  const active = snapshot.rows.filter(needsReview);
   const recent = [...snapshot.rows].filter(row => row.inclusion === "verified").sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "")).slice(0, 5);
   const calls = snapshot.usage;
   const timedCalls = calls.flatMap(call => call.ms == null ? [] : [call.ms]);

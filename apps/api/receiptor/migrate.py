@@ -1,4 +1,4 @@
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 from .config import Settings
 
@@ -29,7 +29,9 @@ def apply(engine):
         PaymentImport,
         PaymentImportSource,
         TelegramBinding,
+        TelegramNotification,
         TelegramPairing,
+        TelegramPreference,
         TelegramUpdate,
     )
 
@@ -71,7 +73,9 @@ def apply(engine):
                     .all()
                 )
                 grantees = ", ".join(["PUBLIC", *(f'"{role}"' for role in roles)])
-                names = [table.name for table in Base.metadata.sorted_tables] + ["receiptor_schema_versions"]
+                existing = set(inspect(connection).get_table_names())
+                names = [table.name for table in Base.metadata.sorted_tables if table.name in existing]
+                names.append("receiptor_schema_versions")
                 for name in names:
                     connection.exec_driver_sql(f'REVOKE ALL ON TABLE "{name}" FROM {grantees}')
             connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (3)"))
@@ -99,6 +103,12 @@ def apply(engine):
             Base.metadata.create_all(connection, tables=tables, checkfirst=True)
             secure_tables(connection, tables)
             connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (7)"))
+
+        if 8 not in versions:
+            tables = [TelegramPreference.__table__, TelegramNotification.__table__]
+            Base.metadata.create_all(connection, tables=tables, checkfirst=True)
+            secure_tables(connection, tables)
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (8)"))
 
 
 if __name__ == "__main__":

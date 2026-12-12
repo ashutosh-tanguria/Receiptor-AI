@@ -202,8 +202,14 @@ def finance(fields: dict, metadata: dict) -> dict:
             flags.append(f"CONFLICT_{key.upper()}")
         elif field.get("value") is None:
             flags.append(f"MISSING_{key.upper()}")
-        elif field.get("status") not in ("confirmed", "supported", "inferred"):
+        elif field.get("status") not in ("confirmed", "supported"):
             flags.append(f"UNVERIFIED_{key.upper()}")
+    if any(
+        fields.get(key, {}).get("status") != "confirmed" for key in metadata.get("unreadable_adjustments", [])
+    ):
+        flags.append("UNREADABLE_ADJUSTMENT")
+    if any(fields.get(key, {}).get("status") == "conflict" for key in ("subtotal", "discount", *ADJUSTMENTS)):
+        flags.append("CONFLICT_BREAKDOWN")
     if metadata["document_kind"] not in ("receipt", "invoice", "refund"):
         flags.append("DOCUMENT_KIND_REVIEW")
     if metadata["total_kind"] not in ("total", "unknown") or metadata["total_kind"] == "unknown" and total:
@@ -218,10 +224,15 @@ def finance(fields: dict, metadata: dict) -> dict:
         return result
 
     items = metadata.get("line_items", [])
+    if metadata.get("line_math_conflict"):
+        flags.append("LINE_ITEM_MISMATCH")
+        result["arithmetic"] = "fail"
     for item in items:
         qty, price, amount = (number(item[key]) for key in ("quantity", "unit_price", "amount"))
         if qty is not None and price is not None and amount is not None and abs(qty * price - amount) > minor:
-            flags.append("LINE_ITEM_MISMATCH")
+            if "LINE_ITEM_MISMATCH" not in flags:
+                flags.append("LINE_ITEM_MISMATCH")
+            result["arithmetic"] = "fail"
             break
     if not complete_breakdown(fields, metadata) or metadata["document_kind"] == "refund":
         return result
@@ -258,6 +269,10 @@ def finance(fields: dict, metadata: dict) -> dict:
         if inclusive_matches != exclusive_matches:
             treatment = "inclusive" if inclusive_matches else "exclusive"
             result.update(tax_treatment=treatment, tax_treatment_source="arithmetic")
+        elif not inclusive_matches:
+            flags.append("TOTAL_MISMATCH")
+            result["arithmetic"] = "fail"
+            return result
         else:
             return result
     basis = metadata.get("subtotal_basis", "unknown")
@@ -412,6 +427,21 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
             }
         )
     items = []
+    line_math_conflict = False
+    currency = fields["currency"]["value"]
+    if currency:
+        for line in good:
+            if not (parsed := ITEM.fullmatch(line["text"].strip())):
+                continue
+            qty, price, amount = (number(parse_amount(part, currency)) for part in parsed.groups()[1:])
+            if (
+                qty is not None
+                and price is not None
+                and amount is not None
+                and abs(qty * price - amount) > units(currency)
+            ):
+                line_math_conflict = True
+                break
     for item in extracted.line_items:
         amount = number(item.amount)
         if amount is None:
@@ -458,6 +488,7 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
             )
         ],
         "line_items": items,
+        "line_math_conflict": line_math_conflict,
         "tax_components": components,
         "printed_tax_type": printed["label"] if printed else None,
         "printed_tax_scope": "gst" if gst_subtotal else "all",
@@ -482,6 +513,11 @@ def complete_breakdown(fields: dict, metadata: dict) -> bool:
 
 
 def financial_view(fields: dict, saved: dict, evidence: list[dict]) -> tuple[dict, dict]:
+    # Older rows treated absent category as a spending blocker.
+    flags = saved.get("flags", [])
+    spending_flags = [flag for flag in flags if not flag.endswith("_CATEGORY")]
+    if spending_flags != flags:
+        saved = {**saved, "flags": spending_flags, "review": bool(spending_flags)}
     if not saved.get("extraction") or saved.get("metadata", {}).get("tax_schema") == TAX_SCHEMA:
         return fields, saved
     extraction = Extraction.model_validate(saved["extraction"])

@@ -38,6 +38,7 @@ class State(TypedDict, total=False):
     workspace: str
     receipt: str
     demo: bool
+    ocr_only: bool
     lines: list[dict]
     extracted: dict
     fields: dict
@@ -66,7 +67,8 @@ def build_graph(
     def extract_node(state: State, runtime: Runtime[DocumentRuntime]):
         progress("extract")
         extracted = error = None
-        if not state.get("demo") and providers.routes():
+        local_only = state.get("demo") or state.get("ocr_only")
+        if not local_only and providers.routes():
             extracted, error = providers.generate(
                 state["workspace"],
                 state["receipt"],
@@ -78,7 +80,7 @@ def build_graph(
             )
         if extracted:
             return {"extracted": extracted.model_dump(mode="json"), "source": "model", "provider_error": None}
-        if settings.public_mode and not state.get("demo") and not error:
+        if settings.public_mode and not local_only and not error:
             error = "provider_not_configured"
         return {
             "extracted": local_extract(state["lines"]).model_dump(mode="json"),
@@ -105,8 +107,6 @@ def build_graph(
             uncertain.append("tax")
         if "TOTAL_MISMATCH" in result["flags"] and "total" not in uncertain:
             uncertain.append("total")
-        if state.get("provider_error"):
-            result["flags"].append("MODEL_RETRY_AVAILABLE")
         return {"metadata": metadata, "result": result, "uncertain": uncertain}
 
     def route(state: State) -> str:
@@ -161,7 +161,10 @@ def build_graph(
                     "status": "unsupported",
                     "alternatives": readings[:8],
                 }
-        return {"fields": fields, "extracted": proposal.model_dump(), "verified_call": True}
+        extracted = Extraction.model_validate(state["extracted"]).model_copy(
+            update={name: patch[name] for name in accepted}
+        )
+        return {"fields": fields, "extracted": extracted.model_dump(), "verified_call": True}
 
     def review_node(state: State):
         progress("review")

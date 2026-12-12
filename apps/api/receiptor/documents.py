@@ -1,19 +1,21 @@
 import csv
 import io
 import os
+import re
 import shutil
 import subprocess
 from contextlib import closing
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
 import pypdfium2 as pdfium
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
 from .config import Settings
-from .evidence import simplify, source_money_currency, tax_entries
+from .evidence import payment_money_line, simplify, source_money_currency, source_payment_kind, tax_entries
 
 PDF_LOCK = Lock()  # PDFium must never be entered from two threads.
 MAX_PIXELS = 16_000_000
@@ -95,7 +97,13 @@ def prepare(data: bytes, mime: str) -> list[Page]:
 
 
 def ocr(
-    settings: Settings, page: Page, *, languages: str | None = None, psm: str = "6", timeout: int = 12
+    settings: Settings,
+    page: Page,
+    *,
+    languages: str | None = None,
+    psm: str = "6",
+    timeout: int = 12,
+    digits_only: bool = False,
 ) -> list[dict]:
     command = [
         settings.ocr_binary,
@@ -105,8 +113,10 @@ def ocr(
         languages or settings.ocr_languages,
         "--psm",
         psm,
-        "tsv",
     ]
+    if digits_only:
+        command.extend(("-c", "tessedit_char_whitelist=0123456789.,"))
+    command.append("tsv")
     env = dict(os.environ, OMP_THREAD_LIMIT="1")
     try:
         result = subprocess.run(
@@ -203,12 +213,122 @@ def reread_french_tax(settings: Settings, page: Page, lines: list[dict], budget:
     return len(candidates)
 
 
+@lru_cache(maxsize=1)
+def currency_templates():
+    templates = []
+    for path in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+    ):
+        for size in (22, 25, 29, 36, 44):
+            try:
+                font = ImageFont.truetype(path, size)
+            except OSError:
+                break
+            for char in "₹€£$¥=+%RFr0123456789":
+                mask = Image.new("L", (64, 64))
+                ImageDraw.Draw(mask).text((4, 4), char, font=font, fill=255)
+                mask = mask.point(lambda value: 255 if value >= 128 else 0)
+                if mask.getbbox():
+                    templates.append((char, glyph_mask(mask)))
+    return templates
+
+
+def glyph_mask(mask):
+    return mask.crop(mask.getbbox()).resize((24, 32)).point(lambda value: 255 if value >= 128 else 0, "1")
+
+
+def rupee_glyph(mask) -> bool:
+    glyph = glyph_mask(mask)
+    scores = {}
+    for char, template in currency_templates():
+        overlap = ImageChops.logical_and(glyph, template).histogram()[-1]
+        union = ImageChops.logical_or(glyph, template).histogram()[-1]
+        scores[char] = max(scores.get(char, 0), overlap / union)
+    other = max((score for char, score in scores.items() if char != "₹"), default=1)
+    return scores.get("₹", 0) >= max(0.79, other + 0.12)
+
+
+def reread_wallet_currency(settings: Settings, page: Page, lines: list[dict], budget: int) -> int:
+    if not budget or (
+        source_payment_kind(lines) != "payment"
+        and not any(
+            re.match(r"^(?:received|sent|credited|debited)(?: successfully)?[.!]?$", simplify(line["text"]))
+            for line in lines
+        )
+    ):
+        return 0
+    candidates = [
+        line
+        for line in lines
+        if line["kind"] == "ocr"
+        and re.fullmatch(r"[^a-z0-9]{0,5}[0-9][0-9\s.,:;]{0,22}", simplify(line["text"]))
+        and not payment_money_line(line["text"].strip())
+    ][:budget]
+    if not candidates:
+        return 0
+    with Image.open(io.BytesIO(page.image)) as image:
+        gray = ImageOps.grayscale(image)
+        for line in candidates:
+            x, y, width, height = line["box"]
+            left, top = max(0, x - height), max(0, y - 3)
+            region = gray.crop((left, top, min(gray.width, x + width + 4), min(gray.height, y + height + 3)))
+            ink = ImageOps.invert(ImageOps.autocontrast(region)).point(lambda v: 255 if v > 128 else 0)
+            box = ink.getbbox()
+            if not box:
+                continue
+            start = box[0]
+            end = next(
+                (
+                    col
+                    for col in range(start + 1, box[2])
+                    if not ink.crop((col, 0, col + 1, ink.height)).getbbox()
+                ),
+                box[2],
+            )
+            if end == box[2] or not rupee_glyph(ink.crop((start, 0, end, ink.height))):
+                continue
+            # Read only the adjacent digits after identifying the visible glyph.
+            digits = ImageOps.expand(region.crop((end, 0, region.width, region.height)), border=6, fill=255)
+            readings = []
+            for variant in (
+                digits,
+                ImageOps.autocontrast(digits).point(lambda value: 255 if value >= 155 else 0),
+            ):
+                output = io.BytesIO()
+                variant.save(output, "PNG")
+                hits = ocr(
+                    settings,
+                    Page(page.index, output.getvalue(), variant.width, variant.height, ""),
+                    languages="eng",
+                    psm="7",
+                    timeout=3,
+                    digits_only=True,
+                )
+                if len(hits) == 1 and hits[0]["score"] >= 65:
+                    reading = hits[0]["text"]
+                    if claim := payment_money_line(f"₹ {reading}"):
+                        readings.append((claim, reading, hits[0]["score"]))
+            if len(readings) == 2 and readings[0][0] == readings[1][0]:
+                line.update(
+                    original_ocr=line["text"],
+                    text=f"₹ {readings[0][1]}",
+                    score=min(item[2] for item in readings),
+                    box=[left + start, top, box[2] - start, region.height],
+                )
+    return len(candidates)
+
+
 def evidence(settings: Settings, pages: list[Page]) -> list[dict]:
     lines = []
     remaining = 2
+    wallet_remaining = 2
     for page in pages:
         page_lines = ocr(settings, page)
         remaining -= reread_french_tax(settings, page, page_lines, remaining)
+        wallet_remaining -= reread_wallet_currency(settings, page, page_lines, wallet_remaining)
         lines.extend(page_lines)
         if page.text:
             lines.extend(

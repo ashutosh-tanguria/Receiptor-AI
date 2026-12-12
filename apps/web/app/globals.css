@@ -515,7 +515,7 @@ button.financial-metric:hover { background: var(--accent-soft); }
 .drill-value { text-align: right; }
 .chart-receipts { margin-top: 9px; }
 
-.studio-indicators { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.studio-indicators { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .studio-indicators > div { display: grid; gap: 5px; align-content: center; justify-items: start; background: var(--surface); padding: 10px 13px; }
 .studio-indicators > div > span:first-child, .tax-summary-line span { color: var(--muted); font-size: 11px; }
 .studio-indicators strong { font-size: 12px; }
@@ -689,4 +689,7 @@ button.financial-metric:hover { background: var(--accent-soft); }
 .allocation-table { min-width: 365px; }
 .allocation-table input:not([type="checkbox"]) { width: min(104px,100%); min-width: 57px; padding: 4px 7px; }
 .capture-instructions { padding-left: 18px; list-style: decimal; color: var(--text); display: grid; gap: 5px; }
+.notification-options { border: 0; padding: 0; min-inline-size: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); gap: 12px 18px; }
+.notification-options > label:not(.check-label) { display: grid; gap: 4px; }
+.notification-options:disabled { opacity: .65; }
 .split-editor { scroll-margin-top: 12px; }

@@ -17,6 +17,7 @@ from sqlalchemy import select
 from .config import Settings
 from .db import Database, Receipt, Usage, Workspace
 from .documents import Page
+from .notifications import enqueue_notification
 
 SchemaType = TypeVar("SchemaType", bound=BaseModel)
 GEMINI_MODELS = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -224,13 +225,15 @@ class ProviderPool:
                 select(Usage.id).where(Usage.receipt_id == receipt, Usage.purpose == "verify").limit(1)
             ):
                 return None
+            day = now.date().isoformat()
+            limit_scope = "global"
             try:
                 with session.begin_nested():
-                    day = now.date().isoformat()
                     if not self.db.reserve(
                         session, f"ai:global:{day}", self.settings.ai_global_daily_call_cap, expires
                     ):
                         raise ProviderError("budget")
+                    limit_scope = "workspace"
                     if not self.db.reserve(
                         session, f"ai:{workspace}:{day}", self.settings.ai_workspace_call_cap, expires
                     ):
@@ -245,6 +248,16 @@ class ProviderPool:
                     session.add(usage)
                     session.flush()
             except ProviderError:
+                if self.settings.telegram_enabled:
+                    enqueue_notification(
+                        self.db,
+                        session,
+                        workspace,
+                        f"ai:{day}:{limit_scope}",
+                        "usage",
+                        f"{limit_scope.capitalize()} daily AI usage limit reached. Source-only processing and reports remain available.",
+                        section="Capture",
+                    )
                 return None
             return usage.id
 

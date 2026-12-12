@@ -5,11 +5,12 @@ from typing import Literal
 from iso4217 import Currency
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-CORE = ("merchant", "date", "total", "currency", "category")
+CORE = ("merchant", "date", "total", "currency")
 CATEGORIES = ("food", "travel", "accommodation", "shopping", "subscriptions", "office", "other")
 MONEY = ("total", "tax", "subtotal", "discount", "tip", "service_charge", "shipping", "rounding")
 FIELDS = (
     *CORE,
+    "category",
     "tax",
     "subtotal",
     "discount",

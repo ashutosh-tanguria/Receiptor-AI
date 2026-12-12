@@ -3,8 +3,6 @@ from pathlib import Path
 
 from fpdf import FPDF, FontFace
 
-from .analytics import REVIEW
-
 INK = (16, 24, 40)
 BLUE = (7, 92, 202)
 PAPER = (247, 249, 252)
@@ -210,10 +208,13 @@ def render_pdf(snapshot: dict) -> bytes:
             (1, 1, 1.4, 1.4, 1.2),
         )
     for heading, subset in (
-        ("Outstanding review", [row for row in rows if row["inclusion"] in REVIEW]),
+        (
+            "Outstanding review",
+            [row for row in rows if row["needs_review"] and row["inclusion"] != "verified"],
+        ),
         (
             "Excluded and processing records",
-            [row for row in rows if row["inclusion"] not in (*REVIEW, "verified")],
+            [row for row in rows if not row["needs_review"] and row["inclusion"] != "verified"],
         ),
     ):
         if subset:

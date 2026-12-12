@@ -9,12 +9,22 @@ import httpx
 from sqlalchemy import delete, select
 
 from .db import Job, Receipt, TelegramBinding, TelegramPairing, TelegramUpdate, Workspace, digest
+from .groups import display, get_group_data, groups_overview, suggestions
 from .ledger import make_snapshot, render_csv
+from .notifications import app_url, cancel_notifications, preferences_for
 
 CODE_TTL = 600
 UPDATE_TTL = 7 * 86400
 CODE = re.compile(r"^[A-Za-z0-9_-]{24}$")
 FILE_PATH = re.compile(r"^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,8}$")
+HELP = (
+    "Send a JPG, PNG or PDF to add a document.\n"
+    "/status — processing status; add a receipt reference for details\n"
+    "/summary — verified spending\n/pending — records awaiting review\n"
+    "/groups — expense groups\n/balances — outstanding shared balances\n"
+    "/report — authorized CSV report\n/notifications — notification preferences\n"
+    "/disconnect — revoke this chat’s access"
+)
 
 
 @dataclass
@@ -22,6 +32,14 @@ class Reply:
     chat: int
     text: str = ""
     csv: str | None = None
+    buttons: tuple[tuple[str, str], ...] = ()
+    binding_created: str | None = None
+
+
+class TelegramDeliveryError(RuntimeError):
+    def __init__(self, *, retryable=False, retry_after=0, uncertain=False):
+        super().__init__("Telegram delivery failed")
+        self.retryable, self.retry_after, self.uncertain = retryable, retry_after, uncertain
 
 
 def telegram_ready(settings):
@@ -66,13 +84,28 @@ class TelegramTransport:
                 files=files,
                 timeout=timeout,
             )
-            response.raise_for_status()
-            body = response.json()
+            try:
+                body = response.json()
+            except ValueError:
+                body = {}
+            if not isinstance(body, dict):
+                body = {}
+            if response.status_code == 429 or body.get("error_code") == 429:
+                parameters = body.get("parameters")
+                after = parameters.get("retry_after") if isinstance(parameters, dict) else None
+                if type(after) is not int:
+                    header = response.headers.get("Retry-After", "")
+                    after = int(header) if header.isascii() and header.isdigit() and len(header) <= 8 else 30
+                raise TelegramDeliveryError(retryable=True, retry_after=max(1, min(86400, after)))
+            if response.status_code >= 500:
+                raise TelegramDeliveryError(retryable=body.get("ok") is False, uncertain=not body)
             if body.get("ok") is not True:
-                raise RuntimeError("Telegram API did not accept the request")
+                raise TelegramDeliveryError(uncertain=response.is_success and body.get("ok") is not False)
             return body.get("result")
-        except (httpx.HTTPError, ValueError, AttributeError):
-            raise RuntimeError("Telegram request failed") from None
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+            raise TelegramDeliveryError(retryable=True) from None
+        except httpx.HTTPError:
+            raise TelegramDeliveryError(uncertain=True) from None
 
     def file(self, identifier, cap):
         result = self.call("getFile", {"file_id": identifier})
@@ -102,9 +135,13 @@ class TelegramTransport:
                 },
             )
         elif reply.text:
-            self.call(
-                "sendMessage", {"chat_id": reply.chat, "text": reply.text, "disable_web_page_preview": True}
-            )
+            data = {"chat_id": reply.chat, "text": reply.text, "link_preview_options": {"is_disabled": True}}
+            secure_buttons = [(label, url) for label, url in reply.buttons if url.startswith("https://")]
+            if secure_buttons:
+                data["reply_markup"] = {
+                    "inline_keyboard": [[{"text": label, "url": url}] for label, url in secure_buttons]
+                }
+            self.call("sendMessage", data, timeout=8)
 
 
 class TelegramCapture:
@@ -113,6 +150,16 @@ class TelegramCapture:
         self.db = service.db
         self.transport = transport
         self.cap = service.settings.max_upload_size_mb * 1_048_576
+
+    def deliver_reply(self, reply):
+        if not reply.binding_created:
+            self.transport.deliver(reply)
+            return
+        with self.db.session() as session:
+            workspace = self._linked(session, reply.chat, reply.chat)
+            binding = session.get(TelegramBinding, reply.chat) if workspace else None
+            if binding and binding.created == reply.binding_created:
+                self.transport.deliver(reply)
 
     def _marked(self, session, update):
         now = int(time.time())
@@ -232,15 +279,65 @@ class TelegramCapture:
                     return None
                 if command == "/disconnect":
                     session.delete(session.get(TelegramBinding, user))
+                    cancel_notifications(session, workspace.id)
                     return Reply(chat, "This chat has been disconnected.")
+                if command in ("/start", "/help"):
+                    return Reply(chat, HELP)
+                binding_created = session.get(TelegramBinding, user).created
+
+                def respond(message="", **options):
+                    return Reply(chat, message, binding_created=binding_created, **options)
+
+                if command == "/notifications":
+                    prefs = preferences_for(session, workspace.id)
+                    quiet = (
+                        f"{prefs.quiet_start}–{prefs.quiet_end} ({prefs.timezone})"
+                        if prefs.quiet_start and prefs.quiet_end
+                        else "off"
+                    )
+                    return respond(
+                        f"Notifications {'enabled' if prefs.enabled else 'disabled'}. Summary: {prefs.summary}. Quiet hours: {quiet}.",
+                        buttons=(
+                            ("Notification preferences", app_url(self.service.settings, section="Capture")),
+                        ),
+                    )
+                if command in ("/groups", "/balances"):
+                    groups = groups_overview(session, workspace.id)
+                    lines = []
+                    for group in groups[:12]:
+                        if command == "/groups":
+                            lines.append(
+                                f"{group.name} · {group.currency} · {len(group.participants)} participants"
+                            )
+                            continue
+                        _, _, balances, fund, _ = get_group_data(session, group)
+                        outstanding = sum(item["amount"] for item in suggestions(balances))
+                        lines.append(
+                            f"{group.name} · {group.currency} {display(outstanding, group.currency)} outstanding · {display(fund['remaining'], group.currency)} in group fund"
+                        )
+                    if len(groups) > 12:
+                        lines.append(f"{len(groups) - 12} more groups in Receiptor.")
+                    return respond(
+                        "\n".join(lines) or "There are no shared expense groups in this workspace.",
+                        buttons=(("Open groups", app_url(self.service.settings, section="Groups")),),
+                    )
                 if command in ("/summary", "/pending", "/report", "/status"):
                     snapshot = make_snapshot(session, workspace)
                     if command == "/report":
-                        return Reply(chat, csv=render_csv(snapshot))
+                        return respond(csv=render_csv(snapshot))
                     if command == "/summary":
-                        return Reply(
-                            chat,
+                        return respond(
                             f"Verified spending {snapshot['currency']} {snapshot['totals']['verified']} in your workspace reporting period.",
+                        )
+                    if command == "/pending":
+                        pending = [
+                            f"{(row['merchant'] or row['filename'])[:80]} · {row['inclusion'].replace('_', ' ')}"
+                            for row in snapshot["rows"]
+                            if row["needs_review"]
+                        ][:8]
+                        return respond(
+                            "\n".join([f"{snapshot['dashboard']['review']} records need review.", *pending]),
+                            buttons=(("Open review", app_url(self.service.settings, section="Verify")),),
                         )
                     if command == "/status" and arg.strip():
                         reference = arg.strip()
@@ -250,11 +347,11 @@ class TelegramCapture:
                             )
                         )
                         if not receipt:
-                            return Reply(chat, "That receipt reference is unavailable in this workspace.")
+                            return respond("That receipt reference is unavailable in this workspace.")
                         row = next(row for row in snapshot["rows"] if row["id"] == receipt.id)
                         state = row["job"]["state"]
                         if state in ("queued", "processing", "retryable", "failed"):
-                            return Reply(chat, f"Receipt {state}. Open Receiptor to inspect or retry it.")
+                            return respond(f"Receipt {state}. Open Receiptor to inspect or retry it.")
                         merchant = row["merchant"] or "Merchant unresolved"
                         amount = (
                             f"{row['currency']} {row['total']}"
@@ -262,20 +359,21 @@ class TelegramCapture:
                             else "Amount unresolved"
                         )
                         inclusion = row["inclusion"].replace("_", " ")
-                        return Reply(chat, f"{merchant[:120]} · {amount} · {inclusion}")
+                        return respond(
+                            f"{merchant[:120]} · {amount} · {inclusion}",
+                            buttons=(
+                                ("Open receipt", app_url(self.service.settings, receipt_id=receipt.id)),
+                            ),
+                        )
                     processing = session.scalar(
                         select(Job.id)
                         .where(Job.workspace_id == workspace.id, Job.state == "processing")
                         .limit(1)
                     )
-                    return Reply(
-                        chat,
+                    return respond(
                         f"{snapshot['dashboard']['review']} records need review. Processing {'active' if processing else 'idle'}.",
                     )
-                return Reply(
-                    chat,
-                    "Send a photo or PDF. Use /status <reference>, /pending, /summary, /report or /disconnect.",
-                )
+                return Reply(chat, HELP)
             workspace_id = workspace.id
             now = int(time.time())
             if not self.db.reserve(session, f"telegram_upload:{workspace_id}:{now // 3600}", 25, now + 7200):
@@ -319,9 +417,8 @@ class TelegramCapture:
             result = self.service.enqueue(session, workspace, [(filename, raw)], f"tg-{update}")[0]
             if result.get("error"):
                 return Reply(chat, result["error"])
-            reference = result["receipt_id"]
         self.service.wake.set()
-        return Reply(chat, f"Receipt queued. Use /status {reference} to check its processing result.")
+        return None  # The committed upload produces the same acknowledgement as web capture.
 
     def _reject(self, update, chat, reason):
         with self.db.session(write=True) as session:

@@ -1,11 +1,13 @@
 import secrets
+import time
 from typing import Annotated
 
 from fastapi import Header, Request
 from sqlalchemy import delete, select
 from starlette.concurrency import run_in_threadpool
 
-from .db import TelegramBinding, TelegramPairing
+from .db import TelegramBinding, TelegramPairing, TelegramPreference
+from .notifications import NotificationPreferences, cancel_notifications, next_summary, preferences_for
 from .telegram import TelegramCapture, create_pairing, telegram_ready, webhook_key
 
 Auth = Annotated[str | None, Header(alias="Authorization")]
@@ -28,7 +30,33 @@ def register_telegram_routes(api, service, owner, error):
                 "connected": binding is not None,
                 "connected_at": binding.created if binding else None,
                 "mode": settings.telegram_mode if ready else None,
+                "preferences": preferences_for(session, workspace.id).model_dump(),
             }
+
+    @api.patch(prefix + "/notifications")
+    def notifications(workspace_id: str, body: NotificationPreferences, authorization: Auth = None):
+        with db.session(write=True) as session:
+            workspace = owner(session, authorization, workspace_id, write=True)
+            if workspace.demo or not telegram_ready(settings):
+                error(503, "telegram_unavailable", "Telegram notifications are unavailable in this workspace")
+            if bool(body.quiet_start) != bool(body.quiet_end):
+                error(422, "quiet_hours", "Enter both quiet hours or clear both")
+            saved = session.get(TelegramPreference, workspace.id)
+            data = body.model_dump()
+            if not saved:
+                session.add(
+                    TelegramPreference(
+                        workspace_id=workspace.id,
+                        data=data,
+                        next_summary=next_summary(body, int(time.time())),
+                    )
+                )
+            else:
+                if any(saved.data.get(key) != data[key] for key in ("enabled", "summary", "timezone")):
+                    saved.next_summary = next_summary(body, int(time.time()))
+                saved.data = data
+        service.wake.set()
+        return data
 
     @api.post(prefix + "/pair")
     def pair(workspace_id: str, authorization: Auth = None):
@@ -49,6 +77,7 @@ def register_telegram_routes(api, service, owner, error):
             workspace = owner(session, authorization, workspace_id, write=True)
             session.execute(delete(TelegramBinding).where(TelegramBinding.workspace_id == workspace.id))
             session.execute(delete(TelegramPairing).where(TelegramPairing.workspace_id == workspace.id))
+            cancel_notifications(session, workspace.id)
         return {"connected": False}
 
     @api.post("/api/telegram/webhook", include_in_schema=False)
@@ -74,7 +103,7 @@ def register_telegram_routes(api, service, owner, error):
                 error(503, "telegram_temporarily_unavailable", "Telegram file unavailable")
             if reply:
                 try:
-                    adapter.transport.deliver(reply)
+                    adapter.deliver_reply(reply)
                 except RuntimeError:
                     # The update is already durable. Replaying it would not safely recover the reply.
                     return {"ok": True, "reply_delivered": False}

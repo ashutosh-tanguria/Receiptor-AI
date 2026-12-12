@@ -1,13 +1,28 @@
 "use client";
 
 import { Camera, Download, MessageCircle, RefreshCw, Smartphone, Upload } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { json, type Workspace } from "./domain";
 import { Notice } from "./ui";
 
 type InstallPrompt = Event & {prompt: () => Promise<void>; userChoice: Promise<{outcome: string}>};
-type Connection = {available: boolean; connected: boolean; connected_at: string | null; mode: string | null};
+type Preferences = {
+  enabled: boolean; uploads: boolean; started: boolean; processing: boolean; financial: boolean;
+  review: boolean; reconciliation: boolean; shared: boolean; usage: boolean;
+  summary: "off" | "daily" | "weekly"; timezone: string; quiet_start: string | null; quiet_end: string | null;
+};
+type Connection = {available: boolean; connected: boolean; connected_at: string | null; mode: string | null; preferences?: Preferences};
 type Pairing = {url: string; expires: number};
+const notificationOptions = [
+  ["uploads", "Upload acknowledgements"],
+  ["started", "Processing started"],
+  ["processing", "Processing results and failures"],
+  ["financial", "Automatic verification, refunds and duplicates"],
+  ["review", "Review required"],
+  ["reconciliation", "Payment reconciliation"],
+  ["shared", "Shared expenses, contributions and settlements"],
+  ["usage", "AI usage limits"],
+] as const;
 const errors: Record<string, string> = {
   oversized: "The shared file exceeds 10 MB.",
   unsupported: "This share target accepts JPG, PNG and PDF.",
@@ -110,7 +125,7 @@ export function Capture({workspace, installed, install, openInbox}: {
         <p>{installed ? "Receiptor is running as a standalone app." : "Use your browser’s install or Add to Home Screen option when available."} Some installed browsers accept JPG, PNG and PDF from the system share menu.</p>
       </div>
     </section>
-    <section className="panel"><div className="panel-head"><div><h2>Telegram capture</h2><p>Connect a single private Telegram chat to this workspace.</p></div><MessageCircle size={19}/></div>
+    <section className="panel"><div className="panel-head"><div><h2>Telegram</h2><p>Capture receipts and receive updates in one private chat.</p></div><MessageCircle size={19}/></div>
       <div className="extension-body stack">
         {error && <Notice>{error}</Notice>}
         {!status ? <p>Checking setup…</p> : !status.available ? <Notice tone="note">Telegram is disabled for this workspace or the server has no configured bot. Use the capture inbox to add receipts.</Notice> :
@@ -127,7 +142,62 @@ export function Capture({workspace, installed, install, openInbox}: {
           </>}
       </div>
     </section>
+    {status?.available && status.preferences && <NotificationSettings
+      key={workspace.id} endpoint={endpoint} token={workspace.token} initial={status.preferences}/>}
   </div>;
+}
+
+function NotificationSettings({endpoint, token, initial}: {endpoint: string; token: string; initial: Preferences}) {
+  const [preferences, setPreferences] = useState(initial);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  function set<K extends keyof Preferences>(key: K, value: Preferences[K]) {
+    setPreferences(current => ({...current, [key]: value}));
+    setStatus("");
+    setError("");
+  }
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setStatus("");
+    try {
+      setPreferences(await json<Preferences>(`${endpoint}/notifications`, token, {
+        method: "PATCH", body: JSON.stringify(preferences),
+      }));
+      setStatus("Notification preferences saved.");
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="panel">
+    <div className="panel-head"><div><h2>Telegram notifications</h2><p>Choose which events reach your paired chat.</p></div></div>
+    <form className="extension-body stack" onSubmit={save}>
+      <label className="check-label"><input type="checkbox" checked={preferences.enabled}
+        onChange={event => set("enabled", event.target.checked)}/> Enable notifications</label>
+      <fieldset className="notification-options" disabled={!preferences.enabled || busy}>
+        {notificationOptions.map(([key, label]) => <label key={key} className="check-label">
+          <input type="checkbox" checked={preferences[key]} onChange={event => set(key, event.target.checked)}/>{label}
+        </label>)}
+        <label>Spending summary<select value={preferences.summary} onChange={event => set("summary", event.target.value as Preferences["summary"])}>
+          <option value="off">Off</option><option value="daily">Daily at 09:00</option><option value="weekly">Mondays at 09:00</option>
+        </select></label>
+        <label>Time zone<input value={preferences.timezone} maxLength={64} required
+          onChange={event => set("timezone", event.target.value)} placeholder="Asia/Kolkata"/></label>
+        <label>Quiet hours start<input type="time" value={preferences.quiet_start ?? ""}
+          onChange={event => set("quiet_start", event.target.value || null)}/></label>
+        <label>Quiet hours end<input type="time" value={preferences.quiet_end ?? ""}
+          onChange={event => set("quiet_end", event.target.value || null)}/></label>
+      </fieldset>
+      <p>Summaries use your workspace reporting period. Delivery may be delayed until the server wakes.</p>
+      {error && <Notice>{error}</Notice>}
+      {status && <p role="status">{status}</p>}
+      <div><button className="button primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save preferences"}</button></div>
+    </form>
+  </section>;
 }
 
 export function SharedFile({file, dismiss, submit, offline, waiting}: {

@@ -44,6 +44,7 @@ from .financial_queries import extended_answer
 from .fx import RETRY_DELAYS, fx_key
 from .group_routes import register_group_routes
 from .ledger import duplicate_candidates, make_snapshot, needed_rate, render_csv, rows_for
+from .notifications import NotificationDelivery, receipt_summary
 from .payments import CSVInput, ReconcileInput, csv_payment_rows, public_reconciliation, visible_record
 from .providers import ProviderPool
 from .reports import render_pdf
@@ -60,7 +61,7 @@ from .schema import (
     normalize,
     number,
 )
-from .service import Service, configured_demo_files, make_preview
+from .service import Service, configured_demo_files, legacy_payment_can_reread, make_preview
 from .storage import PrivateStorage, StorageUnavailable
 from .telegram import TelegramTransport, telegram_ready
 from .telegram_routes import register_telegram_routes
@@ -121,12 +122,14 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
     service = Service(config, db, ProviderPool(config, db), PrivateStorage(config))
 
     transport = None
-    if telegram_ready(config) and config.telegram_mode == "webhook":
+    if telegram_ready(config):
         transport = TelegramTransport(config.telegram_bot_token.get_secret_value())
 
     @asynccontextmanager
     async def lifespan(_):
         db.migrate()
+        if telegram_ready(config):
+            service.notifications = NotificationDelivery(db, config, api.state.get_telegram_transport())
         worker = threading.Thread(target=service.run, name="receiptor-worker", daemon=True)
         if start_worker:
             worker.start()
@@ -239,6 +242,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             "ai_configured": bool(service.providers.routes()),
             "storage": "private_bucket" if service.storage.enabled else "local_database",
             "mode": "configured_live" if config.public_mode else "local",
+            "telegram_notifications": service.notifications is not None,
         }
 
     def throttle(session, request: Request, key: str, cap: int):
@@ -530,6 +534,17 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 data={"receipt_id": body.receipt_id, "signature": expense["signature"] if expense else None},
             )
             session.add(event)
+            if body.action in ("link", "unlink"):
+                action = "Payment reconciled" if body.action == "link" else "Payment link removed"
+                merchant = (expense or {}).get("merchant") or payment.get("merchant") or "Receipt"
+                service.notify(
+                    session,
+                    workspace.id,
+                    f"payment:{event.revision}",
+                    "reconciliation",
+                    f"{action} · {merchant} · {payment['currency']} {payment['amount']}",
+                    receipt_id=body.receipt_id,
+                )
             return {"revision": event.revision}
 
     @api.get("/api/workspaces/{workspace_id}/receipts")
@@ -571,6 +586,9 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
         with db.session() as session:
             workspace = owner(session, authorization)
             receipt = scoped(session, Receipt, receipt_id, workspace)
+            job = session.scalar(
+                select(Job).where(Job.receipt_id == receipt.id, Job.workspace_id == workspace.id)
+            )
             snapshot = make_snapshot(session, workspace)
             row = next(row for row in snapshot["rows"] if row["id"] == receipt.id)
             fields, financial = financial_view(receipt.fields, receipt.result, receipt.evidence)
@@ -589,6 +607,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 "result": financial,
                 "fingerprint": snapshot["fingerprint"],
                 "audit": audit,
+                "payment_reread_available": legacy_payment_can_reread(receipt, job),
             }
 
     @api.get("/api/receipts/{receipt_id}/preview/{page}")
@@ -636,6 +655,12 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
         with db.session(write=True) as session:
             workspace, receipt, _ = checked_edit(session, authorization, receipt_id, body.revision)
             saved_fields, saved_result = financial_view(receipt.fields, receipt.result, receipt.evidence)
+            was_refund = False
+            if saved_result.get("metadata", {}).get("document_kind") == "refund":
+                prior = next(
+                    row for row in make_snapshot(session, workspace)["rows"] if row["id"] == receipt.id
+                )
+                was_refund = prior["financial_ready"] and bool(prior["fx"])
             fields = dict(saved_fields)
             changes = {}
             for name in set(body.changes) | set(body.confirmations):
@@ -716,6 +741,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 "metadata": metadata,
                 "review": bool(math["flags"]),
                 "human_reviewed": not math["flags"],
+                "awaiting_automatic_fx": False,
             }
             receipt.revision += 1
             session.add(
@@ -727,6 +753,20 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     data=changes,
                 )
             )
+            if not was_refund and metadata["document_kind"] == "refund" and not math["flags"]:
+                session.flush()
+                row = next(
+                    row for row in make_snapshot(session, workspace)["rows"] if row["id"] == receipt.id
+                )
+                if row["financial_ready"] and row["fx"]:
+                    service.notify(
+                        session,
+                        workspace.id,
+                        f"refund:{receipt.id}:{receipt.revision}",
+                        "financial",
+                        f"Refund recorded · {receipt_summary(row)}",
+                        receipt_id=receipt.id,
+                    )
             result = {"id": receipt.id, "revision": receipt.revision}
         service.wake.set()
         return result
@@ -741,7 +781,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 .where(Job.receipt_id == receipt.id, Job.workspace_id == workspace.id)
                 .with_for_update()
             )
-            if job.state == "retryable" and job.attempt < JOB_ATTEMPTS:
+            legacy_payment = legacy_payment_can_reread(receipt, job)
+            if legacy_payment or job.state == "retryable" and job.attempt < JOB_ATTEMPTS:
                 if any(field.get("source_kind") == "human" for field in receipt.fields.values()) or any(
                     part.get("status") == "confirmed" or "original_evidence_ref" in part
                     for part in receipt.result.get("metadata", {}).get("tax_components", [])
@@ -751,6 +792,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                         "human_revision",
                         "This receipt has human corrections. Continue review in Studio.",
                     )
+                if legacy_payment:
+                    receipt.result = {**receipt.result, "reread_saved_payment": True}
                 job.state, job.progress, job.error = "queued", "queued", None
             elif job.state not in ("queued", "processing"):
                 error(409, "retry_unavailable", "No retry is available for this receipt")
@@ -804,6 +847,19 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     data=body.model_dump(),
                 )
             )
+            if body.action == "confirm" and candidate["reason"] != "exact":
+                summary = {
+                    field: receipt.fields.get(field, {}).get("value")
+                    for field in ("merchant", "total", "currency")
+                }
+                service.notify(
+                    session,
+                    workspace.id,
+                    f"duplicate:{receipt.id}:{receipt.revision}",
+                    "financial",
+                    f"Duplicate excluded · {receipt_summary(summary)}",
+                    receipt_id=receipt.id,
+                )
             return {"id": receipt.id, "revision": receipt.revision}
 
     @api.get("/api/proofs/{proof_id}")
@@ -880,7 +936,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             },
         )
 
-    register_group_routes(api, db, owner, scoped, error)
+    register_group_routes(api, service, owner, scoped, error)
     register_telegram_routes(api, service, owner, error)
     return api
 

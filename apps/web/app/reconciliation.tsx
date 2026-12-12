@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { currencies, currencyText, download, json, type Workspace } from "./domain";
 import { Empty, Notice, Spinner } from "./ui";
 
-type Source = { id: string; filename: string; receipt_id: string | null; csv_row: number | null; import_id?: string; page: number | null; evidence: Record<string, string[]> };
+type Source = { id: string; filename: string; receipt_id: string | null; csv_row: number | null; import_id?: string; page: number | null; evidence: Record<string, string[]>; reviewed_source_readings?: Record<string, string | null> };
 type Payment = Source & {
   merchant: string | null; date: string | null; currency: string | null; amount: string | null; reference: string | null;
   status: string; direction: string; issues: string[]; state: string; linked_receipt_id: string | null;
@@ -165,7 +165,7 @@ export function Reconciliation({workspace, fingerprint, open, updated}: {
             return <article className="extension-record" key={payment.id}>
               <header><div><h3>{paymentLabel(payment)}</h3><p>{payment.date || "Date unresolved"}{payment.reference ? ` · ${payment.reference}` : ""}</p></div>
                 <div><strong className="tabular">{currencyText(payment.amount, payment.currency)}</strong><span className={`status status-${payment.state === "linked" ? "good" : payment.state === "unmatched" ? "blue" : "warn"}`}>{readable(payment.state)}</span></div></header>
-              <p>{payment.direction} · {readable(payment.status)}{payment.issues.length ? ` · Review ${payment.issues.map(readable).join(", ")}` : ""}</p>
+              <p>{payment.direction} · {readable(payment.status)}{payment.reviewed_source_readings && " · User-reviewed fields"}{payment.issues.length ? ` · Review ${payment.issues.map(readable).join(", ")}` : ""}</p>
               <div className="source-list">{payment.sources.map(source => source.receipt_id ?
                 <button key={source.id} className="text-button" onClick={() => open(source.receipt_id!, source.evidence.amount?.[0])}>{source.filename} · Page {source.page} <ArrowUpRight size={14}/></button> :
                 source.import_id ? <button key={source.id} className="text-button" onClick={() => void download(

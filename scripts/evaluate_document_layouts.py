@@ -74,6 +74,31 @@ CASES = (
         },
     ),
     (
+        "minttransfer-credit-recreated",
+        "wallet",
+        "MintTransfer",
+        [
+            "Payment successful",
+            "Received from Synthetic Sender",
+            "₹ 5,000.00",
+            "Date: 07 Dec 2026",
+            "Transaction ID: MINT0123456",
+            "Available balance: INR 13,750.00",
+        ],
+        {
+            "kind": "payment",
+            "payments": [
+                {
+                    "merchant": "Synthetic Sender",
+                    "amount": "5000.00",
+                    "currency": "INR",
+                    "status": "successful",
+                    "direction": "incoming",
+                }
+            ],
+        },
+    ),
+    (
         "wallet-cropped",
         "wallet",
         "Garnet Pay",

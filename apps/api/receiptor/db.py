@@ -249,6 +249,29 @@ class TelegramUpdate(Base):
     expires: Mapped[int] = mapped_column(BigInteger, index=True)
 
 
+class TelegramPreference(Base):
+    __tablename__ = "receiptor_telegram_preferences"
+    workspace_id: Mapped[str] = mapped_column(ForeignKey(Workspace.id, ondelete="CASCADE"), primary_key=True)
+    data: Mapped[dict] = mapped_column(DATA)
+    next_summary: Mapped[int | None] = mapped_column(BigInteger, index=True)
+
+
+class TelegramNotification(Base):
+    __tablename__ = "receiptor_telegram_notifications"
+    workspace_id: Mapped[str] = mapped_column(ForeignKey(Workspace.id, ondelete="CASCADE"), primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    binding_created: Mapped[str] = mapped_column(String(32))
+    channel: Mapped[str] = mapped_column(String(24))
+    payload: Mapped[dict] = mapped_column(DATA)
+    state: Mapped[str] = mapped_column(String(16), default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    due_at: Mapped[int] = mapped_column(BigInteger)
+    expires: Mapped[int] = mapped_column(BigInteger, index=True)
+    claim: Mapped[str | None] = mapped_column(String(36))
+    delivered_at: Mapped[int | None] = mapped_column(BigInteger)
+    __table_args__ = (Index("receiptor_telegram_due", "state", "due_at"),)
+
+
 class Database:
     def __init__(self, settings: Settings):
         try:
@@ -307,14 +330,18 @@ class Database:
             is not None
         )
 
-    def claim(self) -> tuple[str, str] | None:
+    def claim(self, on_change=None) -> tuple[str, str] | None:
         now = int(time.time())
         with self.session(write=True) as session:
-            session.execute(
+            expired = session.scalars(
                 update(Job)
                 .where(Job.state == "processing", Job.lease <= now, Job.attempt >= JOB_ATTEMPTS)
                 .values(state="failed", error="lease_expired", claim_token=None)
-            )
+                .returning(Job)
+            ).all()
+            if on_change:
+                for job in expired:
+                    on_change(session, job)
             query = (
                 select(Job)
                 .join(Workspace)
@@ -334,6 +361,8 @@ class Database:
             job.attempt += 1
             job.claim_token = uid()
             job.lease = now + LEASE_SECONDS
+            if on_change:
+                on_change(session, job)
             return job.id, job.claim_token
 
     @staticmethod

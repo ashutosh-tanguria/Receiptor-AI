@@ -2,7 +2,7 @@
 
 import { ArrowDownToLine, ArrowLeftRight, ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FileScan, FileText, LocateFixed, RotateCcw, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { api, categories, currencyText, download, fieldLabels, formatFlag, processingMessage, taxLabel, type Field, type Receipt, type Row, type TaxEdit } from "./domain";
+import { api, categories, currencyText, download, fieldLabels, formatFlag, needsReview, processingMessage, taxLabel, type Field, type Receipt, type Row, type TaxEdit } from "./domain";
 import { Empty, Notice, Spinner, Status } from "./ui";
 
 type Props = {
@@ -117,7 +117,7 @@ function FieldRow({name, field, draft, checked, selected, onEdit, onConfirm, onE
     </div>
     <div className="field-input">
       {name === "category" ?
-        <select id={id} value={val} onChange={e => onEdit(e.target.value)}><option value="">Unknown</option>{categories.map(choice => <option key={choice}>{choice}</option>)}</select> :
+        <select id={id} value={val} onChange={e => onEdit(e.target.value)}><option value="">Uncategorized</option>{categories.map(choice => <option key={choice}>{choice}</option>)}</select> :
         <input id={id} value={val} onChange={e => onEdit(e.target.value)} maxLength={name === "currency" ? 3 : 180}
           placeholder={name === "date" ? "YYYY-MM-DD" : name === "currency" ? "ISO code" : "Unknown"}
           inputMode={["total", "tax", "subtotal", "discount", "tip", "service_charge", "shipping", "rounding"].includes(name) ? "decimal" : "text"}/>}
@@ -232,9 +232,7 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
   const initial = focus?.id ?? (receipt?.fields.total?.evidence_ref ? "total" : "");
   const selected = selection?.id === receipt?.id ? selection?.field ?? initial : initial;
   const [reviewOnly, setReviewOnly] = useState(false);
-  const activeRows = useMemo(() => [...rows].reverse().filter(row => !reviewOnly ||
-    (!["outside_period", "excluded", "processing"].includes(row.inclusion) &&
-      (row.inclusion !== "verified" || ["conflict", "partial"].includes(row.tax_evidence)))), [rows, reviewOnly]);
+  const activeRows = useMemo(() => [...rows].reverse().filter(row => !reviewOnly || needsReview(row)), [rows, reviewOnly]);
   const nextRow = activeRows[activeRows.findIndex(row => row.id === receipt?.id) + 1];
   const selectedInQueue = activeRows.some(row => row.id === receipt?.id);
   function choose(field: string) {
@@ -261,11 +259,16 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
     {receipt && <>
       <div className="studio-indicators">
         <div><span>Spending status</span><Status row={receipt}/></div>
+        <div><span>Category</span><strong className="category">{receipt.fields.category?.value ?? "Uncategorized"}{receipt.fields.category?.status === "inferred" ? " · inferred" : ""}</strong></div>
         <div><span>Tax evidence</span><strong>{taxStatus[receipt.result.tax_summary?.status ?? "unknown"]}</strong></div>
         <div><span>Arithmetic reconciliation</span><strong className={`math-${receipt.result.arithmetic}`}>{receipt.result.arithmetic?.toUpperCase() ?? "UNAVAILABLE"}</strong></div>
       </div>
       {!!receipt.flags.length && <Notice tone="note"><strong>Needs review</strong><div className="flag-list">
         {receipt.flags.map(flag => <span key={flag}>{formatFlag(flag)}</span>)}</div></Notice>}
+      {receipt.payment_reread_available && <Notice tone="note"><div className="inline-actions">
+        <span>This saved payment has a missing amount or currency. You can reread the original.</span>
+        <button className="button secondary small" disabled={busy} onClick={() => retry(receipt.id)}><RotateCcw size={14}/> Reread payment source</button>
+      </div></Notice>}
       {receipt.job.error && receipt.inclusion !== "excluded" && <Notice tone="note">
         <div className="inline-actions"><span>{processingMessage(receipt.job.error)} {receipt.job.state === "failed" ? "Retry limit reached." : ""}</span>
           {receipt.job.state === "retryable" && <button className="button secondary small" disabled={busy} onClick={() => retry(receipt.id)}><RotateCcw size={14}/> Retry receipt</button>}</div>
@@ -306,6 +309,9 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
       {!!receipt.audit.length && <section className="panel"><div className="panel-head"><div><h2>Receipt history</h2></div></div>
         <div className="receipt-history">{[...receipt.audit].reverse().map(event => <div key={event.revision + event.kind}>
           <div><strong className="category">{event.kind.replaceAll("_", " ")} · v{event.revision}</strong><time>{new Date(event.created).toLocaleString()}</time></div>
+          {event.kind === "automatic_verification" && Array.isArray(event.data.reasons) && <ul>
+            {event.data.reasons.map(reason => <li key={String(reason)}>{String(reason)}</li>)}
+          </ul>}
           {event.kind === "human_edit" && <ul>{Object.entries(event.data).map(([key, change]) => {
             const entry = change as {label?: string; before: string | TaxEdit | null; after: string | TaxEdit | null};
             const reading = (value: typeof entry.before) => value && typeof value === "object"

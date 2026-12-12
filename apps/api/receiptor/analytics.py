@@ -6,7 +6,6 @@ from .finance import rounded
 from .schema import number
 
 ZERO = Decimal(0)
-REVIEW = ("unknown", "provisional", "possible_duplicate", "fx_pending", "payment_held")
 
 
 def reporting_tax(tax: dict, total: str, fx: dict) -> tuple[str | None, dict]:
@@ -48,7 +47,7 @@ def daily_plot(points: list[dict], currency: str) -> list[dict]:
     return plot
 
 
-def dashboard_data(rows: list[dict], currency: str, counts: dict) -> dict:
+def dashboard_data(rows: list[dict], currency: str) -> dict:
     def point(label, entries, key="converted", code=currency):
         return {
             "label": label,
@@ -106,8 +105,7 @@ def dashboard_data(rows: list[dict], currency: str, counts: dict) -> dict:
     ]
     return {
         "processed": sum(row["job"]["state"] not in ("queued", "processing") for row in visible),
-        "review": sum(counts[status] for status in REVIEW)
-        + sum(row["tax_evidence"] in ("conflict", "partial") for row in verified),
+        "review": sum(row["needs_review"] for row in visible),
         "average": rounded(
             sum((Decimal(row["converted"]) for row in purchases), ZERO) / len(purchases), currency
         )

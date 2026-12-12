@@ -6,7 +6,9 @@ from decimal import Decimal
 
 from .schema import CATEGORIES, CORE, FIELDS, Claim, Extraction, exponent, normalize, number
 
-MONEY_DIGITS = r"(?:\d{1,3}(?:[., \u202f\xa0]\d{3})+|\d+)(?:[.,]\d{1,3})?"
+MONEY_DIGITS = (
+    r"(?:\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d{1,2})?|(?:\d{1,3}(?:[., \u202f\xa0]\d{3})+|\d+)(?:[.,]\d{1,3})?)"
+)
 AMOUNT = re.compile(rf"(?<![\w\d.,])(?:\(\s*{MONEY_DIGITS}\s*\)|(?:[-−]\s*)?{MONEY_DIGITS})(?![\d.,])")
 LABELS = {
     "total": r"^(?:(?:grand|invoice|refund|order|receipt|receipt\s+grand|amount)\s+total|"
@@ -25,6 +27,16 @@ INVOICE = (
 MONEY_FIELDS = (*LABELS, "tax")
 RISKY_TOTAL = r"\b(?:savings|discount|paid|balance|due|cashback|vat|tva|iva|igst|cgst|sgst|utgst|cess|gst|tax|before|change|items|quantity)\b"
 SYMBOLS = {"₹": "INR", "€": "EUR", "£": "GBP"}
+PAYMENT_AMOUNT_LABEL = re.compile(
+    r"^(?:amount(?: paid| received| sent| credited| debited)?|payment amount|transfer amount|"
+    r"refund amount|total paid)(?:\s*[:=]\s*|\s+)",
+    re.IGNORECASE,
+)
+MONEY_LINE = re.compile(
+    rf"(?P<prefix>₹|€|£|rs\.?|[a-z]{{3}})?\s*(?P<amount>[+−-]?\s*{MONEY_DIGITS})"
+    r"\s*(?P<suffix>₹|€|£|rs\.?|[a-z]{3})?",
+    re.IGNORECASE,
+)
 CATEGORY_HINTS = {
     "food": r"cafe|café|restaurant|pizza|bakery|bistro|coffee|lunch|diner|burger|canteen|grocery",
     "travel": r"\brail\b|transit|taxi|airline|parking|metro|bus ticket|train ticket|fuel",
@@ -48,6 +60,10 @@ def parse_amount(token: str, currency: str | None = None) -> str | None:
     value = re.sub(r"\s", "", token.replace("−", "-"))
     if value.startswith("(") and value.endswith(")"):
         value = "-" + value[1:-1]
+    if currency == "INR" and re.fullmatch(r"[+-]?(?:\d{1,3}|\d{1,2}(?:,\d{2})+),\d{3}(?:\.\d{1,2})?", value):
+        value = value.replace(",", "")
+    elif re.fullmatch(r"[+-]?\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d{1,2})?", value):
+        return None
     if "," in value and "." in value:
         separator = "," if value.rfind(",") > value.rfind(".") else "."
         value = value.replace("." if separator == "," else ",", "").replace(separator, ".")
@@ -65,6 +81,53 @@ def parse_amount(token: str, currency: str | None = None) -> str | None:
             value = value.replace(",", ".")
     val = number(value)
     return format(val, "f") if val is not None else None
+
+
+def money_currency(text: str) -> str | None:
+    codes = {
+        code
+        for code in re.findall(r"\b[A-Z]{3}\b", text.upper())
+        if code != "ALL" and exponent(code) is not None
+    }
+    codes.update(code for symbol, code in SYMBOLS.items() if symbol in text)
+    if re.search(r"(?<!\w)rs\.?\s*(?=\d)|(?<=\d)\s+rs\.?\s*$", text, re.IGNORECASE):
+        codes.add("INR")
+    return next(iter(codes)) if len(codes) == 1 else None
+
+
+def payment_money_line(text: str, *, history: bool = False) -> tuple[str | None, str] | None:
+    label = PAYMENT_AMOUNT_LABEL.match(text)
+    residual = text[label.end() :] if label else text
+    if history:
+        residual = re.split(
+            r"\s*[|·]\s*(?=(?:debit|credit|success|failed|pending)\b)", residual, 1, flags=re.IGNORECASE
+        )[0]
+    match = MONEY_LINE.fullmatch(residual.strip())
+    if not match:
+        return None
+    markers = [part for part in (match["prefix"], match["suffix"]) if part]
+    currencies = {("INR" if part.lower().rstrip(".") == "rs" else money_currency(part)) for part in markers}
+    if None in currencies or len(currencies) > 1 or (not markers and not label):
+        return None
+    currency = next(iter(currencies), None)
+    amount = parse_amount(match["amount"], currency)
+    return (currency, amount) if amount is not None else None
+
+
+def payment_money_claims(lines: list[dict], *, history: bool = False):
+    previous = {}
+    for line in lines:
+        text = line["text"].strip()
+        before = previous.get((line["page"], line["kind"]), "")
+        previous[(line["page"], line["kind"])] = simplify(text).rstrip(":")
+        if not PAYMENT_AMOUNT_LABEL.match(text) and re.fullmatch(
+            r"(?:(?:available|closing|opening|account|wallet|remaining) )?balance|"
+            r"(?:service |transfer |processing )?fees?|cashback|reward|tax|discount",
+            before,
+        ):
+            continue
+        if claim := payment_money_line(text, history=history):
+            yield claim, line
 
 
 def source_date(text: str) -> str | None:
@@ -121,6 +184,7 @@ def source_date(text: str) -> str | None:
 def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
     found = defaultdict(list)
     currency = source_money_currency(lines)
+    payment = source_payment_kind(lines) == "payment"
     for line in lines:
         text = simplify(line["text"])
         if not text:
@@ -136,24 +200,28 @@ def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
                 )
                 if re.search(RISKY_TOTAL, residual):
                     continue
+                if payment:
+                    continue  # Payment evidence uses its own labels and standalone amount layout.
             # Percentages identify tax rates, not tax amounts.
             residual = re.sub(r"\(?\s*\d+(?:[.,]\d+)?\s*%\s*\)?", " ", residual)
             tokens = AMOUNT.findall(residual)
             if len(tokens) == 1 and (value := parse_amount(tokens[0], currency)) is not None:
                 found[field].append((value, line))
-        if re.search(DATE_LABEL, text) and (parsed_date := source_date(text)):
+        if (re.search(DATE_LABEL, text) or payment and re.match(r"^(?:on\s+)?\d", text)) and (
+            parsed_date := source_date(text)
+        ):
             found["date"].append((parsed_date, line))
         document_currency = re.search(r"^(?:currency|devise|通\s*貨|मुद्रा)\s*[:=]?\s*(.*)", text)
         if document_currency or re.search(LABELS["total"], text):
             scope = document_currency[1] if document_currency else text
-            currencies = {
-                word
-                for word in re.findall(r"\b[A-Z]{3}\b", scope.upper())
-                if exponent(word) is not None and word != "ALL"
-            }
-            currencies.update(code for sign, code in SYMBOLS.items() if sign in scope)
-            if len(currencies) == 1:
-                found["currency"].append((currencies.pop(), line))
+            if code := money_currency(scope):
+                found["currency"].append((code, line))
+    if payment:
+        for (code, amount), line in payment_money_claims(lines):
+            found["total"].append((amount, line))
+            if code:
+                found["currency"].append((code, line))
+    for line in lines:
         invoice = re.search(INVOICE, line["text"], re.IGNORECASE)
         if invoice:
             found["invoice_number"].append((invoice[1], line))
@@ -180,9 +248,14 @@ def source_payment_kind(lines: list[dict]) -> str | None:
     if any(ORDER_HEADING.match(line) for line in text):
         return "order_confirmation"
     payment_heading = any(PAYMENT_HEADING.match(line) for line in text)
-    reference = any(re.match(r"^(?:upi transaction id|utr|transaction id)\b", line) for line in text)
+    reference = any(
+        re.match(r"^(?:upi transaction id|utr|transaction id|reference(?: number)?)\b", line) for line in text
+    )
     transfer = any(
-        re.match(r"^(?:paid to|received from|sent to|payment (?:successful|failed|pending))\b", line)
+        re.match(
+            r"^(?:paid to|received from|sent to|credit(?:ed)?|debit(?:ed)?|payment (?:successful|failed|pending))\b",
+            line,
+        )
         for line in text
     )
     invoice = any(re.match(r"^(?:tax invoice|invoice (?:no|number)|gstin|subtotal)\b", line) for line in text)
@@ -190,7 +263,20 @@ def source_payment_kind(lines: list[dict]) -> str | None:
         re.match(r"^refund (?:confirmation|processed|credited|received|successful|completed)\b", line)
         for line in text
     )
-    if not invoice and (payment_heading or refund_notice or reference and transfer):
+    transfer_heading = any(
+        re.match(
+            r"^(?:money |payment |transfer )?(?:received|sent|credited|debited)(?: successfully)?[.!]?$", line
+        )
+        for line in text
+    )
+    if not invoice and (
+        payment_heading
+        or refund_notice
+        or reference
+        and transfer
+        or transfer_heading
+        and any(payment_money_line(line) for line in text)
+    ):
         return "payment"
     return None
 
@@ -235,9 +321,10 @@ def field_status(value=None, confidence="unknown", status="missing", reason="", 
 def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> dict:
     candidates = critical_candidates(lines)
     fields = {}
+    payment = source_payment_kind(lines) == "payment"
     for name in FIELDS:
         field = getattr(extraction, name)
-        if name in MONEY_FIELDS and name != "total":
+        if (name in MONEY_FIELDS and name != "total") or (payment and name in ("total", "currency", "date")):
             readings = [(value, line) for value, line in candidates.get(name, []) if good_line(line)]
             if (
                 readings
@@ -252,7 +339,9 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
                 field = Claim(value=printed, raw_text=printed, quote=line["text"][:300], page=line["page"])
         value = normalize(name, field.value) if field else None
         if value is None:
-            fields[name] = field_status(reason="No unambiguous source value")
+            fields[name] = field_status(
+                reason="No category inferred" if name == "category" else "No unambiguous source value"
+            )
             continue
         meta = {
             "raw_text": field.raw_text or field.quote,
@@ -296,7 +385,7 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
                 value,
                 confidence,
                 "supported" if confidence == "high" else "weak",
-                "Matched a labeled source value" if confidence == "high" else "OCR legibility needs review",
+                "Matched source evidence" if confidence == "high" else "OCR legibility needs review",
                 **{
                     **meta,
                     "quote": source["text"],
@@ -327,15 +416,14 @@ PERCENT = re.compile(r"(?<![\d.,])\d+(?:[.,]\d+)?\s*%")
 
 def source_money_currency(lines: list[dict]) -> str | None:
     codes = {
-        word
+        code
         for line in lines
         if good_line(line)
         and (
             re.search(LABELS["total"], simplify(line["text"]))
             or re.match(r"^(?:currency|devise)\b", simplify(line["text"]))
         )
-        for word in re.findall(r"\b[A-Z]{3}\b", line["text"].upper())
-        if exponent(word) is not None and word != "ALL"
+        if (code := money_currency(line["text"]))
     }
     return next(iter(codes)) if len(codes) == 1 else None
 
@@ -539,4 +627,4 @@ def local_extract(lines: list[dict]) -> Extraction:
 
 
 def unresolved(fields: dict) -> list[str]:
-    return [name for name in CORE if fields[name]["status"] not in ("supported", "inferred", "confirmed")]
+    return [name for name in CORE if fields[name]["status"] not in ("supported", "confirmed")]

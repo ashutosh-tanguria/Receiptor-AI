@@ -16,12 +16,14 @@ from .groups import (
     TransferDecision,
     TransferInput,
     allocation_plan,
+    display,
     eligible_receipt,
     get_group_data,
     group_view,
     groups_overview,
     minor,
     render_numbers,
+    suggestions,
     validate_transfer,
 )
 from .ledger import make_snapshot
@@ -29,7 +31,8 @@ from .ledger import make_snapshot
 Auth = Annotated[str | None, Header(alias="Authorization")]
 
 
-def register_group_routes(api, db, owner, scoped, error):
+def register_group_routes(api, service, owner, scoped, error):
+    db = service.db
     prefix = "/api/workspaces/{workspace_id}/groups"
 
     def scope(session, workspace_id, group_id, auth, *, write=False):
@@ -50,7 +53,7 @@ def register_group_routes(api, db, owner, scoped, error):
         if group.revision >= MAX_EVENTS:
             error(409, "group_history_limit", "This group has reached its event limit")
 
-    def record_event(session, group, body, kind, data):
+    def record_event(session, group, body, kind, data, balances, *, label, amount=None, merchant=None):
         group.revision += 1
         event = GroupEvent(
             group_id=group.id,
@@ -60,6 +63,31 @@ def register_group_routes(api, db, owner, scoped, error):
             data=data,
         )
         session.add(event)
+        session.flush()
+        _, _, updated, _, _ = get_group_data(session, group)
+        description = " · ".join(
+            part
+            for part in (
+                label,
+                group.name,
+                merchant,
+                f"{group.currency} {display(amount, group.currency)}" if amount is not None else None,
+            )
+            if part
+        )
+        if any(balance["net"] != updated[person]["net"] for person, balance in balances.items()):
+            outstanding = sum(item["amount"] for item in suggestions(updated))
+            description += (
+                f"\nOutstanding balance changed · {group.currency} {display(outstanding, group.currency)}"
+            )
+        service.notify(
+            session,
+            group.workspace_id,
+            f"group:{group.id}:{group.revision}",
+            "shared",
+            description,
+            section="Groups",
+        )
         return {"revision": group.revision}
 
     def watch_reimbursements(balances, before, after):
@@ -154,7 +182,17 @@ def register_group_routes(api, db, owner, scoped, error):
                 prior_allocation.data = plan
             else:
                 session.add(GroupAllocation(receipt_id=receipt["id"], group_id=group.id, data=plan))
-            return record_event(session, group, body, "allocation", {"before": before, "after": plan})
+            return record_event(
+                session,
+                group,
+                body,
+                "allocation",
+                {"before": before, "after": plan},
+                balances,
+                label="Shared expense allocated",
+                amount=plan["amount"],
+                merchant=receipt["merchant"],
+            )
 
     @api.delete(prefix + "/{group_id}/allocations/{receipt_id}")
     def remove_allocation(
@@ -174,7 +212,17 @@ def register_group_routes(api, db, owner, scoped, error):
             except ValueError as exc:
                 error(422, "invalid_allocation", str(exc))
             session.delete(allocation)
-            return record_event(session, group, body, "remove_allocation", {"before": allocation.data})
+            return record_event(
+                session,
+                group,
+                body,
+                "remove_allocation",
+                {"before": allocation.data},
+                balances,
+                label="Shared allocation removed",
+                amount=allocation.data["amount"],
+                merchant=allocation.data["merchant"],
+            )
 
     @api.post(prefix + "/{group_id}/transfers")
     def transfer(workspace_id: str, group_id: str, body: TransferInput, authorization: Auth = None):
@@ -196,7 +244,12 @@ def register_group_routes(api, db, owner, scoped, error):
                 validate_transfer(body.kind, details, balances, fund)
             except ValueError as exc:
                 error(422, "invalid_transfer", str(exc))
-            return record_event(session, group, body, body.kind, details)
+            label = f"{body.kind.replace('_', ' ').capitalize()} recorded"
+            if details["status"] == "pending":
+                label += " · pending"
+            return record_event(
+                session, group, body, body.kind, details, balances, label=label, amount=details["amount"]
+            )
 
     @api.post(prefix + "/{group_id}/transfers/{transfer_id}/decision")
     def transfer_decision(
@@ -232,7 +285,18 @@ def register_group_routes(api, db, owner, scoped, error):
                     "transfer_state",
                     "The transfer was reversed or the contributed funds have already been used",
                 )
-            return record_event(session, group, body, body.action, {"target": transfer_id})
+            verb = "confirmed" if body.action == "confirm" else "reversed"
+            label = f"{transfer['kind'].replace('_', ' ').capitalize()} {verb}"
+            return record_event(
+                session,
+                group,
+                body,
+                body.action,
+                {"target": transfer_id},
+                balances,
+                label=label,
+                amount=transfer["amount"],
+            )
 
     @api.get(prefix + "/{group_id}/export")
     def export_group(workspace_id: str, group_id: str, format: str = "csv", authorization: Auth = None):

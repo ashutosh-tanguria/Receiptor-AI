@@ -251,7 +251,7 @@ test("payment evidence links once and the group ledger records a partial settlem
   await page.getByRole("button", {name:"Upload receipts"}).click();
   await page.locator("#receipt-input").setInputFiles(["clean_gst.png", "payment_success.png", "payment_history.png"].map(fixture));
   await expect(page.getByText("3 receipts queued.")).toBeVisible();
-  await expect(page.getByRole("row").filter({hasText:"payment_history.png"}).getByText("Payment or credit held")).toBeVisible({timeout:75_000});
+  await expect(page.getByRole("row").filter({hasText:"payment_history.png"}).getByText("Payment evidence · outside spending")).toBeVisible({timeout:75_000});
   await page.getByRole("button", {name:"Reconciliation", exact:true}).click();
   await page.getByText("Import transaction CSV", {exact:true}).click();
   await page.getByLabel("Transaction CSV").setInputFiles(fixture("transactions.csv"));
@@ -337,8 +337,12 @@ test("mobile app shell accepts a compatible share and keeps receipt work online"
   await screenshot(page, "release-mobile-split.png");
   await page.getByRole("button", {name:"Open menu"}).click();
   await page.getByRole("button", {name:"Capture", exact:true}).click();
-  await expect(page.getByRole("heading", {name:"Telegram capture"})).toBeVisible();
-  await expect(page.getByText(/Telegram is disabled/)).toBeVisible();
+  await expect(page.getByRole("heading", {name:"Telegram", exact:true})).toBeVisible();
+  if (process.env.RECEIPTOR_TEST_TELEGRAM) {
+    await expect(page.getByRole("heading", {name:"Telegram notifications"})).toBeVisible();
+  } else {
+    await expect(page.getByText(/Telegram is disabled/)).toBeVisible();
+  }
   await screenshot(page, "release-mobile-capture.png");
   await context.setOffline(true);
   await expect(page.getByText("You’re offline. Reconnect to upload, review or export.")).toBeVisible();
@@ -382,4 +386,43 @@ test("manual expense reaches the same ledger and an item split preserves the inv
   await expect(page.getByText("INR 120.00",{exact:true}).first()).toBeVisible();
   await page.getByRole("button",{name:"Overview",exact:true}).click();
   await expect(page.getByRole("button",{name:"View verified spending proof"}).locator("strong")).toHaveText("INR 120.00");
+});
+
+test("Telegram preferences persist and receipt links open the authorized studio", async ({page}) => {
+  test.skip(!process.env.RECEIPTOR_TEST_TELEGRAM, "Uses the local API with Telegram settings configured");
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto("/");
+  await page.getByRole("button", {name:"Start workspace"}).click();
+  await page.goto("/?section=Capture");
+  await expect(page.getByRole("heading", {name:"Telegram notifications"})).toBeVisible();
+  await page.getByLabel("Processing started").check();
+  await page.getByLabel("Spending summary").selectOption("weekly");
+  await page.getByLabel("Time zone").fill("Asia/Kolkata");
+  await page.getByLabel("Quiet hours start").fill("22:00");
+  await page.getByLabel("Quiet hours end").fill("07:00");
+  await page.getByRole("button", {name:"Save preferences"}).click();
+  await expect(page.getByRole("status")).toHaveText("Notification preferences saved.");
+  await page.goto("/?section=Capture");
+  await expect(page.getByLabel("Processing started")).toBeChecked();
+  await expect(page.getByLabel("Spending summary")).toHaveValue("weekly");
+  await expect(page.getByLabel("Quiet hours start")).toHaveValue("22:00");
+  await page.getByLabel("Enable notifications").uncheck();
+  await page.getByRole("button", {name:"Save preferences"}).click();
+  await expect(page.getByRole("status")).toHaveText("Notification preferences saved.");
+
+  const rows = await page.evaluate(async endpoint => {
+    const workspace = JSON.parse(sessionStorage.getItem("receiptor-workspace-v1")!);
+    const headers = {"Authorization": `Bearer ${workspace.token}`};
+    // Exercise an authorized deep link with a real saved receipt from the existing manual path.
+    const response = await fetch(`${endpoint}/api/workspaces/${workspace.id}/expenses/manual`, {
+      method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify({
+        request_key: crypto.randomUUID(), merchant:"Synthetic receipt link", date:"2026-12-08", currency:"INR", total:"50.00",
+      }),
+    });
+    return response.json();
+  }, process.env.RECEIPTOR_TEST_API_URL ?? "http://localhost:8000");
+  expect(rows.receipt_id).toBeTruthy();
+  await page.goto(`/?receipt=${rows.receipt_id}`);
+  await expect(page.getByRole("heading", {name:"Manual expense"})).toBeVisible();
+  await expect(page.getByLabel("Merchant", {exact:true})).toHaveValue("Synthetic receipt link");
 });

@@ -13,8 +13,13 @@ export type Row = {
   date: string | null; currency: string | null; total: string | null; tax: string | null; tax_evidence: string;
   category: string | null; converted: string | null; inclusion: Inclusion; source_type?: string; fx: Fx | null;
   flags: string[]; duplicates: Candidate[];
+  payment_evidence?: "review" | "supported" | "reviewed"; needs_review?: boolean;
   job: { id: string; state: string; progress: string; attempt: number; error: string | null };
 };
+export const needsReview = (row: Row) => row.needs_review ?? (
+  !["outside_period", "excluded", "processing"].includes(row.inclusion) &&
+  (row.inclusion !== "verified" || ["conflict", "partial"].includes(row.tax_evidence))
+);
 export type Usage = { provider: string; model: string; actual_model?: string; purpose: string; status: string; ms?: number; fallback_reason?: string | null };
 export type Point = {label: string; amount: string; receipt_ids: string[]; contributions?: Record<string, string>};
 export type DashboardData = {
@@ -49,6 +54,7 @@ export const taxLabel = (label: string) => ({
 })[label] ?? label;
 export type Receipt = Row & {
   fields: Record<string, Field>; evidence: Evidence[]; fingerprint: string;
+  payment_reread_available?: boolean;
   result: {
     verification_error?: string | null;
     arithmetic?: string; expected?: string | null; source?: string;

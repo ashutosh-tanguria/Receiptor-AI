@@ -5,7 +5,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from receiptor.config import Settings
-from receiptor.db import TelegramPairing
+from receiptor.db import TelegramNotification, TelegramPairing
 from receiptor.main import create_app
 from receiptor.telegram import TelegramTransport
 
@@ -206,7 +206,7 @@ def test_polling_consumer_recovers_pairing_and_deduplicates_after_restart(tmp_pa
     with pytest.raises(KeyboardInterrupt):
         run(TelegramCapture(first_app.state.service, first_transport))
     assert first_transport.offsets == [None, 103]
-    assert len(first_transport.responses) == 2
+    assert len(first_transport.responses) == 1  # Upload acknowledgement uses the durable outbox.
 
     restarted = create_app(settings, start_worker=False)
     with TestClient(restarted) as client:
@@ -217,3 +217,441 @@ def test_polling_consumer_recovers_pairing_and_deduplicates_after_restart(tmp_pa
         assert not transport.responses
         rows = client.get(f"{path}/analytics", headers=auth).json()["rows"]
         assert len(rows) == 1 and rows[0]["job"]["state"] == "queued"
+        with restarted.state.service.db.session() as db:
+            assert db.query(TelegramNotification).one().channel == "uploads"
+
+
+def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatch):
+    import io
+    import json
+    import runpy
+    import time
+    from uuid import uuid4
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    from receiptor.documents import ocr_installed
+
+    fixtures = PNG.parent
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite:///{tmp_path / 'events.sqlite'}",
+        telegram_enabled=True,
+        telegram_mode="webhook",
+        telegram_bot_token=TOKEN,
+        telegram_bot_username="ReceiptorTestBot",
+        telegram_webhook_secret=SECRET,
+        frontend_origin="https://receiptor.example",
+    )
+    if not ocr_installed(settings):
+        import pytest
+
+        pytest.skip("Tesseract and its language packs are required for the synthetic receipt checks")
+    app = create_app(settings, start_worker=False)
+    messages = []
+
+    def remote(request):
+        if request.url.path.endswith("/getFile"):
+            return httpx.Response(200, json={"ok": True, "result": {"file_path": "photos/sample.jpg"}})
+        if "/file/" in request.url.path:
+            return httpx.Response(200, content=PNG.read_bytes())
+        messages.append(json.loads(request.read()))
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(messages)}})
+
+    transport = TelegramTransport(TOKEN, transport=httpx.MockTransport(remote))
+    app.state.get_telegram_transport = lambda: transport
+
+    def synthetic(lines):
+        image = Image.new("RGB", (900, 520), "white")
+        draw = ImageDraw.Draw(image)
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 32)
+        for index, line in enumerate(lines):
+            draw.text((45, 30 + index * 55), line, font=font, fill="black")
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    with TestClient(app) as client:
+        path, auth = workspace(client)
+        _, stranger = workspace(client)
+        code = parse_qs(urlsplit(client.post(f"{path}/telegram/pair", headers=auth).json()["url"]).query)[
+            "start"
+        ][0]
+        webhook = "/api/telegram/webhook"
+        assert (
+            client.post(webhook, headers=VERIFICATION, json=payload(1, text="/start " + code)).status_code
+            == 200
+        )
+        pref_path = f"{path}/telegram/notifications"
+        assert client.patch(pref_path, headers=stranger, json={"enabled": False}).status_code == 404
+        assert client.patch(pref_path, headers=auth, json={"started": True}).status_code == 200
+        messages.clear()
+        service = app.state.service
+
+        def upload(name, content, key=None):
+            headers = {**auth, **({"Idempotency-Key": key} if key else {})}
+            response = client.post(
+                f"{path}/documents", headers=headers, files=[("files", (name, content, "image/png"))]
+            )
+            assert response.status_code == 202, response.text
+            return response.json()["files"][0]["receipt_id"]
+
+        def process():
+            claim = service.db.claim(service._notify_job_transition)
+            assert claim
+            service.process(*claim)
+
+        def detail(receipt):
+            return client.get(f"/api/receipts/{receipt}", headers=auth).json()
+
+        unknown_category = synthetic(["Juniper Collective", "Date: 2026-12-05", "Grand Total INR 45.00"])
+        receipt = upload("uncategorized.png", unknown_category, "web-repeat")
+        assert upload("uncategorized.png", unknown_category, "web-repeat") == receipt
+        process()
+        row = detail(receipt)
+        assert row["category"] is None and row["inclusion"] == "verified"
+        assert row["tax_evidence"] == "unknown"
+        automatic = [audit for audit in row["audit"] if audit["kind"] == "automatic_verification"]
+        assert len(automatic) == 1
+        assert automatic[0]["data"]["evidence"]["total"] == row["fields"]["total"]["evidence_ref"]
+        assert (
+            client.patch(
+                f"/api/receipts/{receipt}",
+                headers=auth,
+                json={
+                    "revision": row["revision"],
+                    "changes": {"category": "office"},
+                },
+            ).status_code
+            == 200
+        )
+        assert detail(receipt)["inclusion"] == "verified"
+
+        mismatch = upload("mismatch.png", (fixtures / "mismatch.png").read_bytes())
+        process()
+        assert detail(mismatch)["inclusion"] == "provisional"
+        assert "TOTAL_MISMATCH" in detail(mismatch)["flags"]
+        missing = upload(
+            "illegible-total.png",
+            synthetic(["Cinder Studio", "Date: 2026-12-04", "Currency: INR", "Total: ???"]),
+        )
+        process()
+        assert detail(missing)["inclusion"] == "unknown"
+
+        photo = payload(2, photo=[{"file_id": "test-photo"}])
+        for _ in range(2):
+            assert client.post(webhook, headers=VERIFICATION, json=photo).status_code == 200
+        process()
+        snapshot = client.get(f"{path}/analytics", headers=auth).json()
+        purchase = next(row for row in snapshot["rows"] if row["filename"] == "telegram-photo.jpg")
+        assert purchase["inclusion"] == "verified"
+        duplicate = upload("copy.png", PNG.read_bytes())
+        process()
+        assert detail(duplicate)["inclusion"] == "excluded"
+
+        evaluation = runpy.run_path(str(fixtures.parents[1] / "scripts/evaluate_document_layouts.py"))
+        case = next(item for item in evaluation["CASES"] if item[0] == "minttransfer-credit-recreated")
+        incoming = upload("mint-credit.png", evaluation["synthetic"](*case[1:4]))
+        with monkeypatch.context() as patch:
+            patch.setattr("receiptor.documents.reread_wallet_currency", lambda *_: 0)
+            process()
+        from receiptor.db import Receipt
+
+        with service.db.session(write=True) as db:
+            legacy = db.get(Receipt, incoming)
+            legacy.result = {
+                key: value for key, value in legacy.result.items() if key != "verification_policy"
+            }
+        assert detail(incoming)["payment_reread_available"]
+        assert client.post(f"/api/receipts/{incoming}/retry", headers=stranger).status_code == 404
+        assert client.post(f"/api/receipts/{incoming}/retry", headers=auth).status_code == 202
+        process()
+        row = detail(incoming)
+        assert (row["currency"], row["total"], row["payment_evidence"], row["inclusion"]) == (
+            "INR",
+            "5000.00",
+            "supported",
+            "payment_held",
+        )
+        assert not row["needs_review"]
+        assert not row["payment_reread_available"]
+        assert client.post(f"/api/receipts/{incoming}/retry", headers=auth).status_code == 409
+        assert any(event["kind"] == "automatic_verification" for event in row["audit"])
+        reconciliation = client.get(f"{path}/reconciliation", headers=auth).json()
+        record = next(item for item in reconciliation["payments"] if item["receipt_id"] == incoming)
+        assert (record["direction"], record["status"], record["eligible"]) == (
+            "incoming",
+            "successful",
+            False,
+        )
+        assert record["evidence"]["amount"] == record["evidence"]["currency"]
+        assert (
+            client.patch(
+                f"/api/receipts/{incoming}",
+                headers=auth,
+                json={
+                    "revision": row["revision"],
+                    "changes": {"total": "5001.00"},
+                },
+            ).status_code
+            == 200
+        )
+        corrected = client.get(f"{path}/reconciliation", headers=auth).json()["payments"][0]
+        assert (
+            corrected["amount"] == "5001.00" and corrected["reviewed_source_readings"]["amount"] == "5000.00"
+        )
+
+        upload("payment.png", (fixtures / "payment_success.png").read_bytes())
+        process()
+        view = client.get(f"{path}/reconciliation", headers=auth).json()
+        debit = next(item for item in view["payments"] if item["direction"] == "outgoing")
+        link = {
+            "revision": view["revision"],
+            "payment_id": debit["id"],
+            "receipt_id": purchase["id"],
+            "action": "link",
+        }
+        assert client.post(f"{path}/reconciliation", headers=auth, json=link).status_code == 200
+        assert client.post(f"{path}/reconciliation", headers=auth, json=link).status_code == 409
+        refund = upload("refund.png", (fixtures / "refund.png").read_bytes())
+        process()
+        assert detail(refund)["inclusion"] == "verified"
+
+        group_id = client.post(
+            f"{path}/groups",
+            headers=auth,
+            json={
+                "name": "Synthetic Group",
+                "currency": "INR",
+                "participants": ["A", "B"],
+            },
+        ).json()["id"]
+        group = f"{path}/groups/{group_id}"
+        a, b = [person["id"] for person in client.get(group, headers=auth).json()["participants"]]
+        split = {
+            "receipt_id": receipt,
+            "amount": "40.00",
+            "method": "equal",
+            "revision": 0,
+            "request_key": str(uuid4()),
+            "shares": {a: "", b: ""},
+            "paid": {a: "40.00"},
+        }
+        assert client.post(f"{group}/allocations", headers=auth, json=split).status_code == 200
+        transfer = {
+            "kind": "settlement",
+            "amount": "20.00",
+            "sender": b,
+            "receiver": a,
+            "date": "2026-12-07",
+            "status": "confirmed",
+            "revision": 1,
+            "request_key": str(uuid4()),
+        }
+        assert client.post(f"{group}/transfers", headers=auth, json=transfer).status_code == 200
+        assert client.post(f"{group}/transfers", headers=auth, json=transfer).json()["replayed"]
+        contribution = {
+            **transfer,
+            "kind": "contribution",
+            "sender": a,
+            "receiver": None,
+            "revision": 2,
+            "request_key": str(uuid4()),
+        }
+        assert client.post(f"{group}/transfers", headers=auth, json=contribution).status_code == 200
+
+        failed = upload("storage-failure.png", (fixtures / "hotel_fr.pdf").read_bytes())
+
+        def cannot_read(*_):
+            raise RuntimeError("synthetic processing failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(service, "_source", cannot_read)
+            process()
+        assert detail(failed)["job"]["state"] == "retryable"
+
+        now = int(time.time()) + 4
+        while service.notifications.deliver(now):
+            pass
+        assert messages and all(message["chat_id"] == 1234 for message in messages)
+        assert len(messages) < 16  # Related events are combined in a bounded batch.
+        assert all(
+            "https://receiptor.example/" in json.dumps(message["reply_markup"]) for message in messages
+        )
+        assert all(auth["Authorization"].split()[-1] not in json.dumps(message) for message in messages)
+        body = "\n".join(message["text"] for message in messages)
+        for label in (
+            "Upload received · uncategorized.png",
+            "Upload received · telegram-photo.jpg",
+            "Document processing started",
+            "Processing completed",
+            "Automatically verified",
+            "Review required",
+            "Duplicate excluded",
+            "Payment evidence verified · Synthetic Sender · INR 5000.00 · incoming",
+            "Payment reconciled",
+            "Refund recorded",
+            "Shared expense allocated",
+            "Outstanding balance changed",
+            "Settlement recorded",
+            "Contribution recorded",
+            "Document processing retryable",
+        ):
+            assert label in body, (label, body)
+        assert body.count("Upload received · uncategorized.png") == 1
+        assert body.count("Payment reconciled") == 1
+        assert body.count("Settlement recorded") == 1
+        assert client.get(f"{path}/analytics", headers=auth).json()["totals"]["verified"] == "545.00"
+
+        for index, cmd in enumerate(
+            ("/help", "/groups", "/balances", "/notifications", "/summary", "/pending"), 20
+        ):
+            assert (
+                client.post(webhook, headers=VERIFICATION, json=payload(index, text=cmd)).status_code == 200
+            )
+        silent = upload("revoke-test.png", PNG.read_bytes())
+        assert client.delete(f"{path}/telegram", headers=auth).status_code == 200
+        before = len(messages)
+        while service.notifications.deliver(now):
+            pass
+        assert len(messages) == before
+        assert detail(silent)["job"]["state"] == "queued"
+    transport.http.close()
+
+
+def test_notification_restart_quiet_hours_and_rate_limit(tmp_path):
+    import json
+    import time
+    from datetime import UTC, datetime
+
+    from receiptor.db import TelegramBinding, TelegramPreference
+    from receiptor.notifications import (
+        NotificationDelivery,
+        enqueue_notification,
+        next_summary,
+        preferences_for,
+    )
+    from receiptor.providers import Route
+
+    settings = Settings(
+        _env_file=None,
+        database_url=f"sqlite:///{tmp_path / 'durable.sqlite'}",
+        telegram_enabled=True,
+        telegram_mode="webhook",
+        telegram_bot_token=TOKEN,
+        telegram_bot_username="ReceiptorTestBot",
+        telegram_webhook_secret=SECRET,
+        frontend_origin="https://receiptor.example",
+        ai_workspace_call_cap=1,
+        ai_global_daily_call_cap=2,
+    )
+    app = create_app(settings, start_worker=False)
+    now = int(time.time())
+    results = []
+    mode = "rate"
+
+    def remote(request):
+        results.append(json.loads(request.read()))
+        if mode == "rate":
+            return httpx.Response(
+                429, json={"ok": False, "error_code": 429, "parameters": {"retry_after": 35}}
+            )
+        if mode == "unknown":
+            raise httpx.ReadTimeout("synthetic ambiguous failure")
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 123}})
+
+    transport = TelegramTransport(TOKEN, transport=httpx.MockTransport(remote))
+    with TestClient(app) as client:
+        path, auth = workspace(client)
+        workspace_id = path.rsplit("/", 1)[-1]
+        db = app.state.service.db
+        with db.session(write=True) as session:
+            session.add(TelegramBinding(workspace_id=workspace_id, user_id=1234, chat_id=1234))
+        with db.session(write=True) as session:
+            for _ in range(2):
+                enqueue_notification(
+                    db, session, workspace_id, "retry:1", "financial", "Synthetic financial event"
+                )
+        delivery = NotificationDelivery(db, settings, transport)
+        assert delivery.deliver(now + 4)
+        assert not delivery.deliver(now + 14)
+        with db.session() as session:
+            event = session.get(TelegramNotification, (workspace_id, "retry:1"))
+            assert (event.state, event.attempts, event.due_at) == ("queued", 1, now + 39)
+        mode = "ok"
+        restarted = create_app(settings, start_worker=False)
+        delivery = NotificationDelivery(restarted.state.service.db, settings, transport)
+        assert delivery.deliver(now + 40)
+        assert not delivery.deliver(now + 41)
+        with db.session() as session:
+            event = session.get(TelegramNotification, (workspace_id, "retry:1"))
+            assert (event.state, event.attempts, event.payload) == ("sent", 2, {})
+        assert len(results) == 2
+
+        with db.session(write=True) as session:
+            enqueue_notification(db, session, workspace_id, "unknown:1", "financial", "Outcome uncertain")
+        mode = "unknown"
+        assert delivery.deliver(now + 45)
+        assert not delivery.deliver(now + 1000)
+        with db.session() as session:
+            assert session.get(TelegramNotification, (workspace_id, "unknown:1")).state == "uncertain"
+
+        with db.session(write=True) as session:
+            enqueue_notification(db, session, workspace_id, "lost-claim:1", "financial", "Sender stopped")
+        assert delivery.claim(now + 50)
+        assert not NotificationDelivery(db, settings, transport).deliver(now + 100)
+        with db.session() as session:
+            assert session.get(TelegramNotification, (workspace_id, "lost-claim:1")).state == "uncertain"
+
+        route = Route("gemini", "gemini-3.1-flash-lite", "synthetic-test-key", True)
+        pool = app.state.service.providers
+        assert pool._reserve(workspace_id, None, route, "assistant")
+        assert not pool._reserve(workspace_id, None, route, "assistant")
+        assert not pool._reserve(workspace_id, None, route, "assistant")
+        stranger_path, _ = workspace(client)
+        assert pool._reserve(stranger_path.rsplit("/", 1)[-1], None, route, "assistant")
+        assert not pool._reserve(workspace_id, None, route, "assistant")
+        with db.session() as session:
+            usage = session.query(TelegramNotification).filter_by(channel="usage").all()
+            assert len(usage) == 2
+            assert {"workspace", "global"} == {event.event_id.rsplit(":", 1)[-1] for event in usage}
+
+        pref_path = f"{path}/telegram/notifications"
+        assert client.patch(pref_path, headers=auth, json={"quiet_start": "22:00"}).status_code == 422
+        assert (
+            client.patch(
+                pref_path,
+                headers=auth,
+                json={
+                    "quiet_start": "22:00",
+                    "quiet_end": "07:00",
+                    "summary": "daily",
+                    "timezone": "Asia/Kolkata",
+                },
+            ).status_code
+            == 200
+        )
+        floor = datetime.fromtimestamp(now, UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        tonight = int(floor.timestamp()) + 19 * 3600  # 00:30 in Asia/Kolkata.
+        if tonight <= now + 60:
+            tonight += 86400
+        mode = "ok"
+        with db.session(write=True) as session:
+            scheduled = session.get(TelegramPreference, workspace_id)
+            scheduled.next_summary = tonight - 1
+            assert next_summary(preferences_for(session, workspace_id), tonight) == tonight + 8 * 3600 + 1800
+        before = len(results)
+        delivery.schedule(tonight)
+        delivery.schedule(tonight)
+        while delivery.deliver(tonight + 5):
+            pass
+        assert len(results) == before
+        with db.session() as session:
+            summary = session.query(TelegramNotification).filter_by(channel="summary").one()
+            assert summary.state == "queued"
+            assert summary.due_at == tonight + 6 * 3600 + 1800
+        assert client.patch(pref_path, headers=auth, json={"enabled": False}).status_code == 200
+        while delivery.deliver(tonight + 6 * 3600 + 1801):
+            pass
+        assert len(results) == before
+    transport.http.close()
