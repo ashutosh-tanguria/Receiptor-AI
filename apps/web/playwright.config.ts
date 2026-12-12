@@ -5,7 +5,7 @@ export default defineConfig({
   workers: 1,
   webServer: process.env.RECEIPTOR_TEST_URL ? undefined : [
     {
-      command: "../../scripts/dev-ocr.sh uv --directory ../api run --frozen uvicorn receiptor.main:app --host 127.0.0.1 --port 8000 --no-access-log",
+      command: `../../scripts/dev-ocr.sh uv --directory ../api run --frozen python -c 'from uvicorn import run; from receiptor.config import ROOT, Settings; from receiptor.main import create_app; run(create_app(Settings(_env_file=None, database_url="sqlite:///" + str(ROOT / ".receiptor/playwright.sqlite3"))), host="127.0.0.1", port=8000, access_log=False)'`,
       url: "http://localhost:8000/ready",
       reuseExistingServer: true,
       timeout: 60_000,

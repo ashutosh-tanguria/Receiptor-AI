@@ -326,3 +326,45 @@ def test_already_applied_discount_and_unreadable_adjustment():
     assert result["expected"] == "100.00" and result["arithmetic"] == "pass"
     _, result = financial_fixture([*rows, "Shipping: ?"])
     assert result["arithmetic"] == "unavailable"
+
+
+def test_daily_plot_marks_missing_days_and_drilldown_keeps_real_receipts():
+    from receiptor.analytics import daily_plot
+
+    points = [
+        {"label": "2026-12-01", "amount": "5.00", "receipt_ids": ["first"]},
+        {"label": "2026-12-05", "amount": "-1.00", "receipt_ids": ["refund"]},
+    ]
+    assert daily_plot(points, "INR") == [
+        points[0],
+        {"label": "2026-12-02", "amount": "0.00", "receipt_ids": []},
+        {"label": "2026-12-04", "amount": "0.00", "receipt_ids": []},
+        points[1],
+    ]
+
+
+def test_legacy_receipt_reprojects_compound_tax_from_saved_source():
+    from receiptor.evidence import local_extract
+    from receiptor.finance import financial_view
+
+    evidence = [
+        source(line, index)
+        for index, line in enumerate(
+            [
+                "Example Cafe",
+                "Date: 2026-12-05",
+                "Subtotal INR 1000.00",
+                "CGST 9% INR 90.00",
+                "SGST 9% INR 90.00",
+                "Grand total INR 1180.00",
+            ]
+        )
+    ]
+    extraction = local_extract(evidence)
+    fields = match_fields(extraction, evidence, "ocr")
+    fields["category"] = {**field("office"), "status": "confirmed", "source_kind": "human"}
+    saved = {"arithmetic": "unavailable", "source": "ocr", "extraction": extraction.model_dump()}
+    resulting_fields, updated = financial_view(fields, saved, evidence)
+    assert resulting_fields["category"] == fields["category"]
+    assert updated["tax_summary"]["derived"] == "180.00" and updated["arithmetic"] == "pass"
+    assert saved["arithmetic"] == "unavailable"

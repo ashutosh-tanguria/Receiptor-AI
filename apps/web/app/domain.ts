@@ -16,11 +16,19 @@ export type Row = {
   job: { id: string; state: string; progress: string; attempt: number; error: string | null };
 };
 export type Usage = { provider: string; model: string; actual_model?: string; purpose: string; status: string; ms?: number; fallback_reason?: string | null };
+export type Point = {label: string; amount: string; receipt_ids: string[]; contributions?: Record<string, string>};
+export type DashboardData = {
+  processed: number; review: number; average: string | null; largest: Point | null;
+  trend: Point[]; monthly: Point[]; categories: Point[]; merchants: Point[]; coverage: Point[];
+  currencies: (Point & {count: number; original: string})[];
+  tax: {known: Point | null; covered: number; eligible: number; confirmed: number;
+    months: (Point & {parts: Record<string, Point>})[]};
+};
 export type Snapshot = {
   fingerprint: string; currency: string; period_start: string | null; period_end: string | null;
   rows: Row[]; counts: Record<Inclusion, number>; totals: Record<"verified" | "provisional" | "refunds", string>;
   evidence_counts: {evaluated: number; source_backed: number; human_confirmed: number};
-  series: Record<"categories" | "dates", {label: string; amount: string}[]>; usage: Usage[];
+  dashboard: DashboardData; usage: Usage[];
 };
 export type Field = {
   value: string | null; confidence: string; status: string; reasons: string[];
@@ -28,10 +36,25 @@ export type Field = {
   source_kind: string | null;
 };
 export type Evidence = { id: string; page: number; kind: string; text: string; box: number[] | null };
+export type TaxEdit = {amount: string | null; rate: string | null};
+export type TaxComponent = TaxEdit & {
+  id: string; label: string; evidence_ref: string | null; original_evidence_ref?: string | null;
+  quote: string; page: number; confidence: string; status: string; alternatives?: string[];
+};
+export const taxLabel = (label: string) => ({
+  cgst: "CGST", sgst: "SGST", igst: "IGST", utgst: "UTGST", gst: "GST", vat: "VAT", cess: "Cess",
+  "sales tax": "Sales tax", tax: "Unallocated tax",
+})[label] ?? label;
 export type Receipt = Row & {
   fields: Record<string, Field>; evidence: Evidence[]; fingerprint: string;
-  result: { arithmetic?: string; expected?: string | null; source?: string; metadata?: { document_kind: string; tax_inclusion: string } };
-  audit: { kind: string; revision: number; created: string }[];
+  result: {
+    arithmetic?: string; expected?: string | null; source?: string;
+    tax_treatment?: string; tax_treatment_source?: string | null;
+    equation?: {key: string; amount: string}[];
+    tax_summary?: {status: string; printed: string | null; derived: string | null; printed_type: string | null;
+      printed_scope: string; effective_source?: "reviewed" | "derived" | "printed" | null; reviewed: string | null; components: TaxComponent[]};
+  };
+  audit: { kind: string; revision: number; created: string; data: Record<string, unknown> }[];
 };
 export type Proof = Snapshot & { kind: Inclusion; stale: boolean; included: Row[]; other: Row[]; method: string };
 export type UploadResult = { name: string; receipt_id?: string; state?: string; error?: string };
@@ -61,6 +84,7 @@ export const formatFlag = (flag: string) => {
   const labels: Record<string, string> = {
     TOTAL_MISMATCH: "Printed total differs from the breakdown", DOCUMENT_KIND_REVIEW: "Document type needs review",
     MODEL_RETRY_AVAILABLE: "AI extraction unavailable", INVALID_MINOR_UNIT: "Amount has invalid currency precision",
+    TAX_COMPONENT_MISMATCH: "Tax amounts or components disagree",
     REFUND_NEEDS_EVIDENCE: "Refund direction needs source evidence",
   };
   return labels[flag] ?? flag.toLowerCase().replaceAll("_", " ").replace(/^./, ch => ch.toUpperCase());

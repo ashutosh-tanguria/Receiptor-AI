@@ -7,6 +7,12 @@ const evidence = (name: string) => resolve(process.cwd(), "../../docs/evidence",
 const screenshot = (page: Page, name: string) => process.env.RECEIPTOR_SAVE_EVIDENCE === "1"
   ? page.screenshot({ path: evidence(name), fullPage: true, animations: "disabled" }) : Promise.resolve();
 
+test.beforeEach(async ({request}) => {
+  const ready = await request.get(`${process.env.RECEIPTOR_TEST_API_URL ?? "http://localhost:8000"}/ready`);
+  expect(ready.ok()).toBeTruthy();
+  expect(await ready.json()).toMatchObject({ai_configured: false, storage: "local_database"});
+});
+
 test("desktop mixed batch, verification, proof, query and CSV from fresh local workspace", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const exceptions: string[] = [];
@@ -42,7 +48,7 @@ test("desktop mixed batch, verification, proof, query and CSV from fresh local w
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(page.getByText("Corrections saved.")).toBeVisible();
   await page.getByRole("button", { name: "Overview", exact:true }).click();
-  await expect(page.getByRole("button", { name: "View verified spending proof" }).locator("strong")).not.toHaveText("INR0.00");
+  await expect(page.getByRole("button", { name: "View verified spending proof" }).locator("strong")).not.toHaveText("INR 0.00");
   await screenshot(page, "desktop-overview.png");
   await page.getByRole("button", { name:"View verified spending proof" }).click();
   const proof = page.getByRole("dialog");
@@ -114,10 +120,11 @@ test("tablet demo, interactive chart and persistent dark appearance", async ({pa
   await page.getByRole("button",{name:"Open menu"}).click();
   await page.getByRole("button",{name:"Overview",exact:true}).click();
   await expect(page.getByRole("button",{name:"View verified spending proof"})).toBeVisible();
-  await page.getByRole("button",{name:"Date",exact:true}).click();
-  await expect(page.getByRole("button",{name:"Date",exact:true})).toHaveAttribute("aria-pressed","true");
-  await page.getByRole("button",{name:/^2026-12-01/}).click();
-  await expect(page.getByText("across verified sources")).toBeVisible();
+  await page.getByRole("button",{name:"Monthly",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Monthly",exact:true})).toHaveAttribute("aria-pressed","true");
+  await page.getByRole("combobox", {name: "Monthly expenditure", exact: true}).selectOption("2026-12");
+  await expect(page.getByRole("dialog").getByRole("button", {name: /Demo Garden Cafe/})).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("button",{name:"INR",exact:true}).click();
   await page.getByLabel("Appearance").selectOption("dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
@@ -127,4 +134,90 @@ test("tablet demo, interactive chart and persistent dark appearance", async ({pa
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
   await expect(page.getByRole("heading",{name:"Spending overview"})).toBeVisible();
+});
+
+test("tax evidence and corrections reconcile with insights and a filtered CSV", async ({page, context}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  const receipt = await context.newPage();
+  await receipt.setContent(`<section style="font:30px/1.65 monospace;color:black;background:white;width:825px;padding:40px">
+    Amber Office Supplies<br>Date: 2026-12-05<br>Subtotal: INR 1000.00<br>CGST 9%: INR 90.00<br>
+    SGST 9%: INR 90.00<br>Grand total: INR 1180.00<br>All taxes excluded from subtotal
+  </section>`);
+  const buffer = await receipt.locator("section").screenshot();
+  await receipt.close();
+  await page.goto("/");
+  await page.getByRole("button", {name:"Start workspace"}).click();
+  await page.getByRole("button", {name:"Upload receipts"}).click();
+  await page.locator('input[type="file"]').setInputFiles([
+    {name:"amber-tax.png", mimeType:"image/png", buffer},
+    {name:"amber-duplicate.png", mimeType:"image/png", buffer},
+    {name:"clean_gst.png", mimeType:"image/png", buffer:readFileSync(fixture("clean_gst.png"))},
+  ]);
+  const row = page.getByRole("row").filter({hasText:"amber-tax.png"});
+  await expect(row.getByText("Verified", {exact:true})).toBeVisible();
+  await expect(page.getByRole("row").filter({hasText:"amber-duplicate.png"})
+    .getByText("Excluded duplicate", {exact:true})).toBeVisible();
+  await expect(page.getByRole("row").filter({hasText:"clean_gst.png"}).getByText("Verified", {exact:true})).toBeVisible();
+  await row.getByRole("button", {name:/amber-tax/}).first().click();
+  await expect(page.getByLabel("CGST amount")).toHaveValue("90.00");
+  await expect(page.getByLabel("SGST rate (%)")).toHaveValue("9");
+  await page.getByRole("button", {name:/SGST · p/}).click();
+  await expect(page.locator(".preview-caption")).toContainText("SGST 9%");
+  await expect(page.locator(".source-box")).toBeVisible();
+  await expect(page.locator(".tax-summary-line")).toContainText("INR 180.00");
+  await expect(page.locator(".studio-indicators")).toContainText("PASS");
+  if (process.env.RECEIPTOR_ANALYTICS_SCREENSHOTS) {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({path: resolve(process.env.RECEIPTOR_ANALYTICS_SCREENSHOTS, "tax-studio-desktop.png"), fullPage:true});
+  }
+  await page.getByLabel("CGST amount").fill("95.00");
+  await page.getByLabel("Printed total", {exact:true}).fill("1185.00");
+  await page.getByRole("button", {name:"Save changes"}).click();
+  await expect(page.getByText("Corrections saved.")).toBeVisible();
+  await expect(page.locator(".tax-summary-line")).toContainText("INR 185.00");
+  await expect(page.locator(".studio-indicators")).toContainText("User confirmed");
+  await expect(page.locator(".receipt-history")).toContainText("90.00 at 9% → 95.00 at 9%");
+  await page.getByRole("button", {name:"Overview", exact:true}).click();
+  await expect(page.getByRole("button", {name:"View verified spending proof"})).toContainText("INR 2,035.00");
+  if (process.env.RECEIPTOR_ANALYTICS_SCREENSHOTS) {
+    const folder = process.env.RECEIPTOR_ANALYTICS_SCREENSHOTS;
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({path: resolve(folder, "dashboard-desktop.png")});
+    await page.setViewportSize({width:820, height:1180});
+    await page.screenshot({path: resolve(folder, "dashboard-tablet.png")});
+    await page.setViewportSize({width:390, height:844});
+    await page.screenshot({path: resolve(folder, "dashboard-mobile.png"), fullPage:true});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+    await page.setViewportSize({width:1440, height:900});
+  }
+  await page.getByLabel("Reporting period start").fill("2026-12-05");
+  await page.getByRole("button", {name:"Apply", exact:true}).click();
+  await expect(page.getByRole("button", {name:"View verified spending proof"})).toContainText("INR 1,185.00");
+  await page.getByRole("button", {name:"Insights", exact:true}).click();
+  await expect(page.getByRole("heading", {name:"Tax breakdown", exact:true})).toBeVisible();
+  const taxChart = page.getByRole("region", {name:"Tax breakdown", exact:true});
+  await expect(taxChart).toContainText("1 of 1 verified receipts covered");
+  await taxChart.getByRole("combobox").selectOption({label: "2026-12 · CGST"});
+  await expect(page.getByRole("dialog").getByRole("button", {name:/Amber Office Supplies/})).toContainText("INR 95.00");
+  await page.keyboard.press("Escape");
+  if (process.env.RECEIPTOR_ANALYTICS_SCREENSHOTS) {
+    await page.screenshot({path: resolve(process.env.RECEIPTOR_ANALYTICS_SCREENSHOTS, "insights-desktop.png"), fullPage:true});
+  }
+  await page.getByRole("region", {name:"Spending calendar", exact:true})
+    .getByRole("button", {name:/2026-12-05/}).click();
+  await expect(page.getByRole("dialog")).toContainText("INR 1,185.00");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", {name:"Reports", exact:true}).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", {name:"Download CSV", exact:true}).click();
+  const csv = readFileSync((await (await download).path())!, "utf8");
+  expect(csv).toContain("verified_tax_contribution");
+  expect(csv).toContain("1185.00");
+  expect(csv).toContain("185.00");
+  expect(csv).toContain("outside_period");
+  expect(csv).toContain(await page.locator(".fingerprint code").innerText());
+  await page.getByLabel("Reporting currency", {exact:true}).selectOption("USD");
+  await page.getByRole("button", {name:"Apply", exact:true}).click();
+  await expect(page.getByRole("button", {name:"USD", exact:true})).toBeVisible();
+  await expect(page.getByText("USD", {exact:true}).last()).toBeVisible();
 });

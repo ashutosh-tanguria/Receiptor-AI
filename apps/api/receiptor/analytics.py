@@ -1,4 +1,5 @@
 from collections import defaultdict
+from datetime import date, timedelta
 from decimal import Decimal
 
 from .finance import rounded
@@ -37,12 +38,33 @@ def reporting_tax(tax: dict, total: str, fx: dict) -> tuple[str | None, dict]:
     return canonical, {key: rounded(amount, currency) for key, amount in converted.items()}
 
 
+def daily_plot(points: list[dict], currency: str) -> list[dict]:
+    plot = []
+    for point in points:
+        if plot:
+            previous_day = date.fromisoformat(plot[-1]["label"])
+            current_day = date.fromisoformat(point["label"])
+            if (current_day - previous_day).days > 1:
+                for day in sorted({previous_day + timedelta(days=1), current_day - timedelta(days=1)}):
+                    plot.append(
+                        {"label": day.isoformat(), "amount": rounded(ZERO, currency), "receipt_ids": []}
+                    )
+        plot.append(point)
+    return plot
+
+
 def dashboard_data(rows: list[dict], currency: str, counts: dict) -> dict:
     def point(label, entries, key="converted", code=currency):
         return {
             "label": label,
             "amount": rounded(sum((Decimal(row[key]) for row in entries), ZERO), code),
             "receipt_ids": [row["id"] for row in entries],
+        }
+
+    def tax_point(label, entries, key):
+        return {
+            **point(label, entries, key),
+            "contributions": {row["id"]: row[key] for row in entries},
         }
 
     def grouped(entries, label_for, *, sort_by_amount=False):
@@ -71,8 +93,8 @@ def dashboard_data(rows: list[dict], currency: str, counts: dict) -> dict:
                 groups[label].append({"id": row["id"], "amount": amount})
         tax_months.append(
             {
-                **point(month, entries, "converted_tax"),
-                "parts": {label: point(label, values, "amount") for label, values in groups.items()},
+                **tax_point(month, entries, "converted_tax"),
+                "parts": {label: tax_point(label, values, "amount") for label, values in groups.items()},
             }
         )
 
@@ -97,13 +119,13 @@ def dashboard_data(rows: list[dict], currency: str, counts: dict) -> dict:
         else None,
         "largest": point(largest["merchant"] or "Unspecified merchant", [largest]) if largest else None,
         "tax": {
-            "known": point("Known tax", tax_rows, "converted_tax") if tax_rows else None,
+            "known": tax_point("Known tax", tax_rows, "converted_tax") if tax_rows else None,
             "covered": len(tax_rows),
             "eligible": len(verified),
             "confirmed": sum(row["tax_evidence"] == "confirmed" for row in tax_rows),
             "months": tax_months,
         },
-        "trend": grouped(verified, lambda row: row["date"]),
+        "trend": daily_plot(grouped(verified, lambda row: row["date"]), currency),
         "monthly": grouped(verified, lambda row: row["date"][:7]),
         "categories": grouped(purchases, lambda row: row["category"] or "Uncategorized", sort_by_amount=True),
         "merchants": grouped(

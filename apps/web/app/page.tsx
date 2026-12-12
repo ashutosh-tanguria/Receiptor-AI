@@ -1,11 +1,12 @@
 "use client";
 
 import {
-  ArrowDownToLine, ArrowRight, ArrowUpRight, ChartPie, ChevronDown, CircleHelp, FileSearch, FolderOpen, Inbox as InboxIcon,
+  ArrowDownToLine, ArrowRight, ArrowUpRight, CalendarDays, ChartNoAxesColumn, ChartPie, ChevronDown, CircleHelp, FileSearch, FolderOpen, Inbox as InboxIcon,
   LayoutList, Menu, MessageSquareText, Plus, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, Upload, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
-import { ApiError, currencies, download, json, type Answer, type Inclusion, type Proof, type Ready, type Receipt, type Snapshot, type UploadResult, type Workspace } from "./domain";
+import { ApiError, currencies, download, json, type Answer, type Inclusion, type Point, type Proof, type Ready, type Receipt, type Snapshot, type TaxEdit, type UploadResult, type Workspace } from "./domain";
+import { Insights, ReceiptDrill } from "./analytics";
 import { Inbox, Ledger, Overview, ProofDrawer, QueryForm, Reports } from "./ledger-ui";
 import { Studio } from "./studio";
 import { Brand, Dialog, Landing, Notice, Spinner } from "./ui";
@@ -16,6 +17,7 @@ const sections = [
   {id: "inbox", label: "Inbox", icon: InboxIcon, description: "Upload originals and track each document through processing."},
   {id: "studio", label: "Verification Studio", icon: FileSearch, description: "Compare extracted fields with their source and resolve open items."},
   {id: "ledger", label: "Expense ledger", icon: LayoutList, description: "Review original claims and amounts in your reporting currency."},
+  {id: "insights", label: "Insights", icon: ChartNoAxesColumn, description: "Explore merchants, tax coverage, monthly spending and currencies."},
   {id: "assistant", label: "Assistant", icon: MessageSquareText, description: "Ask about spending and follow the answer back to receipts."},
   {id: "reports", label: "Reports", icon: ArrowDownToLine, description: "Export the current expense snapshot."},
 ] as const;
@@ -62,6 +64,34 @@ function SettingsForm({workspace, busy, save, remove, theme, setTheme}: {
   </form>;
 }
 
+function ReportingScope({workspace, busy, save}: {workspace: Workspace; busy: boolean; save: (draft: Workspace) => void}) {
+  const [draft, setDraft] = useState(workspace);
+  const changed = draft.period_start !== workspace.period_start || draft.period_end !== workspace.period_end
+    || draft.reporting_currency !== workspace.reporting_currency;
+  return <form className="scope-bar" onSubmit={event => { event.preventDefault(); if (changed) save(draft); }}
+    aria-label="Global reporting filters">
+    <span className="scope-title"><CalendarDays size={17}/> Reporting scope</span>
+    <label><span>From</span><input aria-label="Reporting period start" type="date" value={draft.period_start ?? ""}
+      max={draft.period_end ?? undefined}
+      onChange={event => setDraft({...draft, period_start: event.target.value || null})}/></label>
+    <label><span>Through</span><input aria-label="Reporting period end" type="date" value={draft.period_end ?? ""}
+      min={draft.period_start ?? undefined}
+      onChange={event => setDraft({...draft, period_end: event.target.value || null})}/></label>
+    <label><span>Currency</span><select aria-label="Reporting currency" value={draft.reporting_currency}
+      onChange={event => setDraft({...draft, reporting_currency: event.target.value})}>
+      {[...new Set([...currencies, workspace.reporting_currency])].map(code => <option key={code}>{code}</option>)}
+    </select></label>
+    <div className="scope-buttons">
+      {(draft.period_start || draft.period_end) && <button type="button" className="text-button" disabled={busy} onClick={() => {
+        const allDates = {...draft, period_start: null, period_end: null};
+        if (workspace.period_start || workspace.period_end) save(allDates);
+        else setDraft(allDates);
+      }}>All dates</button>}
+      <button className="button secondary small" disabled={!changed || busy}>Apply</button>
+    </div>
+  </form>;
+}
+
 function Conversation({send, history, busy, open}: {
   send: (question: string) => void; history: {question: string; answer: Answer}[]; busy: boolean; open: (id: string) => void;
 }) {
@@ -104,6 +134,7 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [outcomes, setOutcomes] = useState<UploadResult[]>([]);
+  const [drilldown, setDrilldown] = useState<{point: Point; context: string; fingerprint: string} | null>(null);
   const [proof, setProof] = useState<{kind: Inclusion; data: Proof | null; error: string} | null>(null);
   const [modal, setModal] = useState<"settings" | "delete" | "new" | null>(null);
   const [menu, setMenu] = useState(false);
@@ -163,6 +194,7 @@ function App() {
     finally { setLoading(false); }
   }
   function go(next: Section) {
+    if (section !== next) window.scrollTo(0, 0);
     setSection(next); setMenu(false); setNotice(""); setSuccess("");
     if (next === "studio" && !receipt && snapshot?.rows.length) {
       const row = snapshot.rows.find(item => item.inclusion !== "verified") ?? snapshot.rows[0];
@@ -172,7 +204,7 @@ function App() {
   async function loadReceipt(id: string, navigate = true) {
     if (!work || !id) return;
     activeReceipt.current = id; setProof(null);
-    if (navigate) { setSection("studio"); setMenu(false); setSuccess(""); }
+    if (navigate) { if (section !== "studio") window.scrollTo(0, 0); setSection("studio"); setMenu(false); setSuccess(""); }
     if (receipt?.id !== id) setReceipt(null);
     setReceiptLoading(true); setReceiptError("");
     try {
@@ -221,10 +253,10 @@ function App() {
     } catch (err) { setNotice(readableError(err)); return false; }
     finally { setBusy(false); }
   }
-  function saveReceipt(target: Receipt, changes: Record<string,string|null>, confirmations: string[]) {
+  function saveReceipt(target: Receipt, changes: Record<string,string|null>, confirmations: string[], taxComponents: Record<string, TaxEdit>) {
     return mutate(async () => {
       await json(`/api/receipts/${target.id}`, work?.token, {
-        method:"PATCH",body:JSON.stringify({revision:target.revision, changes, confirmations}),
+        method:"PATCH",body:JSON.stringify({revision:target.revision, changes, confirmations, tax_components: taxComponents}),
       });
       if (work) await Promise.all([loadReceipt(target.id, false), refresh(work)]);
     }, "Corrections saved.");
@@ -268,7 +300,7 @@ function App() {
       const next = await json<Omit<Workspace,"token">>(`/api/workspaces/${work.id}`, work.token,
         {method:"PATCH",body:JSON.stringify({name, reporting_currency, period_start, period_end, revision, demo})});
       const joined = {...next,token:work.token};
-      setWork(joined); saveWorkspace(joined); setModal(null); await refresh(joined);
+      setWork(joined); saveWorkspace(joined); setModal(null); setDrilldown(null); setSnapshot(null); await refresh(joined);
     }, "Workspace preferences saved.");
   }
   function deleteWorkspace() {
@@ -284,6 +316,9 @@ function App() {
   const mode = work.demo ? "Synthetic demo · OCR" : backend?.ai_configured ? "AI routes configured" : backend ? "Local OCR" : "Connecting";
   const pending = snapshot?.counts.processing ?? 0;
   const open = (id: string) => void loadReceipt(id);
+  const drill = (point: Point, context: string) => {
+    if (snapshot && point.receipt_ids.length) setDrilldown({point, context, fingerprint: snapshot.fingerprint});
+  };
   const refreshPage = () => {setNotice(""); void refresh(work); if (receipt && section === "studio") void loadReceipt(receipt.id,false);};
   return <div className="app-shell">
     {menu && <button className="nav-overlay" aria-label="Close workspace navigation" onClick={() => setMenu(false)}/>}
@@ -310,23 +345,26 @@ function App() {
         <div className="page-head"><div><h1>{section === "overview" ? "Spending overview" : current.label}</h1><p>{current.description}</p></div>
           {section === "overview" && (work.demo ? <button className="button secondary" onClick={() => go("inbox")}>View inbox <ArrowRight size={16}/></button> :
             <button className="button primary" onClick={() => go("inbox")}><Upload size={16}/> Upload receipts</button>)}</div>
+        <ReportingScope key={`${work.id}:${work.revision}`} workspace={work} busy={busy} save={savePreferences}/>
         {notice && <Notice>{notice} <button className="text-button" onClick={refreshPage}>Refresh workspace</button></Notice>}
         {success && <Notice tone="success">{success}</Notice>}
         {pending > 0 && <div className="live-strip"><Spinner label={`${pending} ${pending === 1 ? "receipt" : "receipts"} processing`}/></div>}
         {!snapshot ? <Spinner label="Connecting to the receipt service…"/> :
-          section === "overview" ? <Overview snapshot={snapshot} demo={work.demo} proof={id => void showProof(id)} filter={value => {setCategory(value);go("ledger");}} open={open} goInbox={() => go("inbox")}/> :
+          section === "overview" ? <Overview snapshot={snapshot} demo={work.demo} proof={id => void showProof(id)} drill={drill} open={open} goInbox={() => go("inbox")} goInsights={() => go("insights")}/> :
           section === "inbox" ? <Inbox rows={snapshot.rows} upload={files => void upload(files)} busy={busy} demo={work.demo} outcomes={outcomes} open={open}/> :
           section === "studio" ? <Studio receipt={receipt} rows={snapshot.rows} loading={receiptLoading} error={receiptError} token={work.token}
             open={open} save={saveReceipt} retry={retry}
             retryFx={id => void mutate(() => json(`/api/receipts/${id}/retry-fx`, work.token, {method:"POST"}), "Historical FX retry scheduled.")}
             decide={decide} busy={busy}/> :
           section === "ledger" ? <Ledger snapshot={snapshot} open={open} category={category} setCategory={setCategory} goUpload={() => go("inbox")}/> :
+          section === "insights" ? <Insights snapshot={snapshot} drill={drill}/> :
           section === "assistant" ? <Conversation history={history} busy={busy} send={send} open={open}/> :
           <Reports snapshot={snapshot} proof={id => void showProof(id)} busy={busy} exportFile={() => void mutate(() =>
             download(`/api/workspaces/${work.id}/export?format=csv`,work.token,"receiptor-ledger.csv"), "CSV downloaded.")}/>}
         <div className="app-foot"><span><ShieldCheck size={14}/> Private guest workspace</span><span>Reference FX for expense reporting</span></div>
       </div>
     </main>
+    {snapshot && drilldown?.fingerprint === snapshot.fingerprint && <ReceiptDrill selection={drilldown} snapshot={snapshot} close={() => setDrilldown(null)} open={open}/>}
     {proof && <ProofDrawer kind={proof.kind} data={proof.data} error={proof.error} close={() => setProof(null)} open={open}
       fingerprint={snapshot?.fingerprint} refresh={() => void showProof(proof.kind)}/>}
     {modal === "settings" && <Dialog title="Workspace settings" onClose={() => setModal(null)}>

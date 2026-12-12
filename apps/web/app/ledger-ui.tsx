@@ -2,8 +2,9 @@
 
 import { ArrowDownToLine, ArrowRight, ArrowUpRight, ChartNoAxesColumn, ChevronRight, FileSearch, FileText, Fingerprint, ReceiptText, Search, Upload } from "lucide-react";
 import { useMemo, useRef, useState, type FormEvent } from "react";
-import { categories, currencyText, stages, statusLabels, type Inclusion, type Proof, type Row, type Snapshot, type UploadResult } from "./domain";
+import { categories, currencyText, stages, statusLabels, type Inclusion, type Point, type Proof, type Row, type Snapshot, type UploadResult } from "./domain";
 import { Dialog, Empty, Notice, Spinner, Status } from "./ui";
+import { CategoryChart, DashboardMetrics, TrendChart } from "./analytics";
 
 export function UploadBox({upload, demo, busy}: {upload: (files: File[]) => void; demo: boolean; busy: boolean}) {
   const input = useRef<HTMLInputElement>(null);
@@ -90,30 +91,6 @@ export function Totals({snapshot, proof}: {snapshot: Snapshot; proof: (id: Inclu
   })}</section>;
 }
 
-function SpendingChart({snapshot, filter}: {snapshot: Snapshot; filter: (category: string) => void}) {
-  const [mode, setMode] = useState<"categories" | "dates">("categories");
-  const [selected, setSelected] = useState("");
-  const data = snapshot.series[mode];
-  const max = Math.max(1, ...data.map(item => Math.abs(Number(item.amount))));
-  return <section className="panel spending">
-    <div className="panel-head"><div><h2>Spending breakdown</h2><p>Verified expenses · {snapshot.currency}</p></div>
-      <div className="segment" aria-label="Group verified expenses">{(["categories", "dates"] as const).map(item =>
-        <button key={item} aria-pressed={mode === item} onClick={() => { setMode(item); setSelected(""); }}>{item === "categories" ? "Category" : "Date"}</button>)}</div>
-    </div>
-    {data.length ? <div className="bars">{data.slice(mode === "dates" ? -12 : 0).map(item =>
-      <div className="bar-group" key={item.label}>
-        <button className="bar-row" aria-expanded={selected === item.label} onClick={() => setSelected(selected === item.label ? "" : item.label)}>
-          <span className={mode === "categories" ? "category" : "tabular"}>{item.label}</span>
-          <span className="bar-rail"><span className={Number(item.amount) < 0 ? "bar-refund" : ""} style={{width: `${Math.max(2, 100 * Math.abs(Number(item.amount)) / max)}%`}}/></span>
-          <strong className="numeric tabular">{currencyText(item.amount, snapshot.currency, false)}</strong>
-        </button>
-        {selected === item.label && <div className="bar-detail">{currencyText(item.amount, snapshot.currency)} across verified sources
-          {mode === "categories" && <button className="text-button" onClick={() => filter(item.label)}>See ledger <ArrowRight size={14}/></button>}
-        </div>}
-      </div>)}</div> : <Empty title="Spending will appear here" message="The breakdown uses receipts included in verified totals."/>}
-  </section>;
-}
-
 const demoCases = [
   {file: "cropped_total.png", title: "A total missing from the crop", detail: "See which fields are readable when the total is missing."},
   {file: "hotel_fr.pdf", title: "A hotel invoice in euros", detail: "Follow the printed total to its historical exchange rate."},
@@ -132,31 +109,32 @@ function DemoGuide({rows, open}: {rows: Row[]; open: (id: string) => void}) {
   </section>;
 }
 
-export function Overview({snapshot, proof, filter, open, goInbox, demo}: {
-  snapshot: Snapshot; proof: (id: Inclusion) => void; filter: (category: string) => void; open: (id: string) => void; goInbox: () => void;
+export function Overview({snapshot, proof, drill, open, goInbox, goInsights, demo}: {
+  snapshot: Snapshot; proof: (id: Inclusion) => void; drill: (point: Point, context: string) => void; open: (id: string) => void; goInbox: () => void; goInsights: () => void;
   demo: boolean;
 }) {
-  const active = snapshot.rows.filter(row => row.inclusion !== "verified" && row.inclusion !== "outside_period");
+  const active = snapshot.rows.filter(row => !["verified", "outside_period", "excluded", "processing"].includes(row.inclusion));
   const calls = snapshot.usage;
   const timedCalls = calls.flatMap(call => call.ms == null ? [] : [call.ms]);
   return <div className="stack">
-    <Totals snapshot={snapshot} proof={proof}/>
+    <DashboardMetrics snapshot={snapshot} proof={proof} drill={drill} goInbox={goInbox}/>
+    <div className="analytics-overview"><TrendChart snapshot={snapshot} drill={drill}/><CategoryChart snapshot={snapshot} drill={drill}/></div>
+    <div className="dashboard-links"><span>Verified refunds <strong>{currencyText(snapshot.totals.refunds, snapshot.currency)}</strong></span>
+      <button className="text-button" onClick={goInsights}>Explore insights <ArrowRight size={15}/></button></div>
     {demo && <DemoGuide rows={snapshot.rows} open={open}/>}
-    <div className="overview-grid">
-      <SpendingChart snapshot={snapshot} filter={filter}/>
+    <div className="compact-grid">
       <section className="panel"><div className="panel-head"><div><h2>Review activity</h2><p>Receipts with open items</p></div><FileSearch size={18}/></div>
         {active.length ? <div className="activity-list">{active.slice(-5).reverse().map(row => <button className="activity" key={row.id} onClick={() => open(row.id)}>
           <div><strong>{row.merchant || row.filename}</strong><small>{row.duplicates.length ? row.filename : row.date ?? row.filename}</small></div><Status row={row}/><ChevronRight size={15}/></button>)}</div> :
-          <Empty title={snapshot.rows.length ? "Review is up to date" : "No receipts to review"} message={snapshot.rows.length ? "All in-period receipts are verified." : "Upload source documents to see review items."}/>}
+          <Empty title={snapshot.rows.length ? "Review is up to date" : "No receipts to review"} message={snapshot.rows.length ? "No in-period receipts are waiting for review." : "Upload source documents to see review items."}/>}
         <div className="panel-foot"><button className="text-button" onClick={goInbox}>Open inbox <ArrowRight size={15}/></button></div>
       </section>
-    </div>
-    <div className="compact-grid"><section className="panel"><div className="panel-head"><div><h2>Held out of spending</h2><p>Source records stay in the ledger</p></div></div>
+    <section className="panel"><div className="panel-head"><div><h2>Held out of spending</h2><p>Source records stay in the ledger</p></div></div>
       <div className="kv"><button onClick={() => proof("excluded")}>Excluded duplicate records <strong>{snapshot.counts.excluded}</strong></button>
         <button onClick={() => proof("possible_duplicate")}>Possible duplicates <strong>{snapshot.counts.possible_duplicate}</strong></button>
         <button onClick={() => proof("payment_held")}>Payment or credit held <strong>{snapshot.counts.payment_held}</strong></button>
         <button onClick={() => proof("processing")}>Processing <strong>{snapshot.counts.processing}</strong></button></div>
-    </section>
+    </section></div>
     <section className="panel"><div className="panel-head"><div><h2>Trust Meter</h2><p>Recorded calls in this workspace</p></div><ChartNoAxesColumn size={18}/></div>
       <div className="kv"><p>Extraction attempts <strong>{calls.filter(call => call.purpose === "extract").length}</strong></p>
         <p>Targeted rereads <strong>{calls.filter(call => call.purpose === "verify").length}</strong></p>
@@ -164,7 +142,7 @@ export function Overview({snapshot, proof, filter, open, goInbox, demo}: {
         {!!timedCalls.length && <p>Mean recorded call time <strong>{Math.round(timedCalls.reduce((sum, ms) => sum + ms, 0) / timedCalls.length).toLocaleString()} ms</strong></p>}
         <p>Source-backed critical fields <strong>{snapshot.evidence_counts.source_backed} / {snapshot.evidence_counts.evaluated}</strong></p>
         <p>Model route <strong>{calls.length ? [...new Set(calls.map(call => call.provider))].join(", ") : "No model calls"}</strong></p></div>
-    </section></div>
+    </section>
   </div>;
 }
 
@@ -173,7 +151,7 @@ export function Reports({snapshot, proof, exportFile, busy}: {
 }) {
   return <div className="stack"><Totals snapshot={snapshot} proof={proof}/>
     <section className="panel"><div className="panel-head"><div><h2>Expense ledger CSV</h2><p>One row per receipt, including held and unresolved records</p></div><ArrowDownToLine size={19}/></div>
-      <div className="report-content"><p>The report shows original and converted claims, separate verified and provisional contributions, historical FX dates, and inclusion decisions.</p>
+      <div className="report-content"><p>The report shows original and converted claims, separate verified and provisional contributions, historical FX dates, tax contributions by type, and inclusion decisions.</p>
         <dl><div><dt>Currency</dt><dd>{snapshot.currency}</dd></div><div><dt>Period</dt><dd>{snapshot.period_start || snapshot.period_end ? `${snapshot.period_start || "Earliest"} – ${snapshot.period_end || "Latest"}` : "All dates"}</dd></div><div><dt>Rows</dt><dd>{snapshot.rows.length}</dd></div></dl>
         <button className="button primary" onClick={exportFile} disabled={busy}><ArrowDownToLine size={16}/>{busy ? "Preparing CSV…" : "Download CSV"}</button>
       </div>

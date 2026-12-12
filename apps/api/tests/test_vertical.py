@@ -435,6 +435,38 @@ def test_tax_correction_refunds_filters_and_reporting_share_snapshot(harness, mo
         Decimal(row["verified_tax_contribution"]) for row in csv_rows if row["verified_tax_contribution"]
     ) == Decimal("2.35")
     assert sum(map(Decimal, json.loads(csv_rows[0]["verified_tax_breakdown"]).values())) == Decimal("2.35")
+    month = raw["dashboard"]["tax"]["months"][0]
+    assert month["parts"]["cgst"]["contributions"] == {detail["id"]: "1.24"}
+
+    twin = png(
+        "Pine Cafe",
+        "Date: 2026-12-05",
+        "Subtotal INR 1000.00",
+        "CGST 10% INR 100.00",
+        "SGST 9% INR 90.00",
+        "Grand total INR 1190.00",
+        "Tax exclusive",
+        "Customer copy",
+    )
+    added = upload(client, workspace, access, ("similar.png", twin, "image/png"))
+    assert added.status_code == 202
+    process_next(service)
+    twin_url = f"/api/receipts/{added.json()['files'][0]['receipt_id']}"
+    candidate = client.get(twin_url, headers=access).json()
+    assert candidate["inclusion"] == "possible_duplicate"
+    decision = {"revision": candidate["revision"], "candidate_id": detail["id"], "action": "keep_both"}
+    decided = client.post(twin_url + "/duplicate-decision", headers=access, json=decision)
+    assert decided.status_code == 200
+    after = client.get(api + "/analytics", headers=access).json()
+    assert after["totals"]["verified"] == "29.38"
+    assert after["dashboard"]["tax"]["known"]["amount"] == "4.70"
+    restored = client.post(
+        twin_url + "/duplicate-decision",
+        headers=access,
+        json={**decision, "action": "restore", "revision": decided.json()["revision"]},
+    )
+    assert restored.status_code == 200
+    assert client.get(api + "/analytics", headers=access).json()["counts"]["possible_duplicate"] == 1
 
     with service.db.session(write=True) as session:
         from sqlalchemy import delete

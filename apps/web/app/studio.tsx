@@ -2,15 +2,19 @@
 
 import { ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ChevronLeft, ChevronRight, FileScan, FileText, LocateFixed, RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { api, categories, currencyText, download, fieldLabels, formatFlag, stages, type Field, type Receipt, type Row } from "./domain";
+import { api, categories, currencyText, download, fieldLabels, formatFlag, stages, taxLabel, type Field, type Receipt, type Row, type TaxEdit } from "./domain";
 import { Empty, Notice, Spinner, Status } from "./ui";
 
 type Props = {
   receipt: Receipt | null; rows: Row[]; loading: boolean; error: string; token: string;
-  open: (id: string) => void; save: (receipt: Receipt, changes: Record<string,string|null>, confirmations: string[]) => Promise<boolean>;
+  open: (id: string) => void; save: (receipt: Receipt, changes: Record<string,string|null>, confirmations: string[], taxComponents: Record<string, TaxEdit>) => Promise<boolean>;
   retry: (id: string) => void; retryFx: (id: string) => void; decide: (receipt: Receipt, candidate: string, action: string) => void; busy: boolean;
 };
-const primaryFields = ["merchant", "date", "total", "currency", "tax", "category"];
+const primaryFields = ["merchant", "date", "currency", "category"];
+const taxStatus: Record<string, string> = {
+  supported: "Source-backed", confirmed: "User confirmed", partial: "Incomplete",
+  conflict: "Conflicting", unknown: "Unknown", weak: "Needs review", missing: "Unreadable amount",
+};
 
 function DocumentPane({receipt, token, selected, page, setPage}: {
   receipt: Receipt; token: string; selected: string; page: number; setPage: (page: number) => void;
@@ -41,7 +45,9 @@ function DocumentPane({receipt, token, selected, page, setPage}: {
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
   }, [key, receipt.id, page, token]);
   const field = receipt.fields[selected];
-  const hit = receipt.evidence.find(item => item.id === field?.evidence_ref && item.page === page);
+  const part = receipt.result.tax_summary?.components.find(item => item.id === selected);
+  const evidenceRef = field?.evidence_ref ?? part?.evidence_ref ?? part?.original_evidence_ref;
+  const hit = receipt.evidence.find(item => item.id === evidenceRef && item.page === page);
   const shown = source?.key === key ? source : null;
   const dimension = shown?.width && shown?.height ? [shown.width, shown.height] : null;
   const box = hit?.box;
@@ -113,11 +119,19 @@ function FieldsPane({receipt, save, busy, choose, selected}: {
   const [confirm, setConfirm] = useState<Record<string, boolean>>({});
   const checked = Object.keys(confirm).filter(key => confirm[key] && !(key in changes));
   const submitted = Object.keys(changes).filter(key => changes[key] !== (receipt.fields[key]?.value ?? ""));
-  const pending = submitted.length + checked.length;
+  const [taxEdits, setTaxEdits] = useState<Record<string, TaxEdit>>({});
+  const tax = receipt.result.tax_summary;
+  const componentPatch = Object.fromEntries((tax?.components ?? []).flatMap(part => {
+    const edit = taxEdits[part.id];
+    if (!edit) return [];
+    const normalized = {rate: edit.rate?.trim() || null, amount: edit.amount?.trim() || null};
+    return normalized.amount !== part.amount || normalized.rate !== part.rate ? [[part.id, normalized]] : [];
+  }));
+  const pending = submitted.length + checked.length + Object.keys(componentPatch).length;
   async function submit(event: FormEvent) {
     event.preventDefault();
     const patch = Object.fromEntries(submitted.map(name => [name, changes[name].trim() || null]));
-    if (pending && await save(receipt, patch, checked)) { setChanges({}); setConfirm({}); }
+    if (pending && await save(receipt, patch, checked, componentPatch)) { setChanges({}); setConfirm({}); setTaxEdits({}); }
   }
   function row(name: string) { return <FieldRow key={name} name={name} field={receipt.fields[name]} draft={changes[name]}
     checked={confirm[name] || false} selected={selected === name}
@@ -126,9 +140,40 @@ function FieldsPane({receipt, save, busy, choose, selected}: {
   return <section className="panel fields">
     <div className="panel-head"><div><h2>Extracted fields</h2><p>Review values and record any corrections</p></div><span className="counter">v{receipt.revision}</span></div>
     <form onSubmit={submit}>
+      <div className="breakdown-heading"><h3>Financial breakdown</h3><span>{receipt.currency ?? "Currency unknown"}</span></div>
+      <div className="field-grid">{["subtotal", "discount", "tax", "total"].map(row)}</div>
+      {tax && <div className="tax-section">
+        <div className="tax-summary-line"><div><span>Printed tax total</span><strong>{currencyText(tax.printed, receipt.currency)}</strong></div>
+          <div><span>Derived tax total</span><strong>{currencyText(tax.derived, receipt.currency)}</strong></div></div>
+        {tax.reviewed !== null && <p className="tax-scope">User-confirmed tax total <strong>{currencyText(tax.reviewed, receipt.currency)}</strong></p>}
+        {tax.printed && tax.printed_scope === "gst" && tax.components.some(part => !["cgst", "sgst", "utgst", "igst", "gst"].includes(part.label)) && <p className="tax-scope">Printed GST is shown separately from other levies.</p>}
+        {tax.components.length > 0 && <details className="extra-fields tax-items" open>
+          <summary>Tax components <span className="counter">{tax.components.length}</span></summary>
+          {tax.components.map(part => <div key={part.id} className="tax-item">
+            <div className="tax-item-head">
+              <button type="button" className="text-button" aria-pressed={selected === part.id} onClick={() => choose(part.id)}>
+                <LocateFixed size={15}/>{taxLabel(part.label)} <span>· p. {part.page}</span>
+              </button>
+              <span title={part.confidence + " confidence"}>{taxStatus[part.status] ?? part.status}</span>
+            </div>
+            <div className="tax-inputs">
+              {(["rate", "amount"] as const).map(key => <label key={key}>
+                {taxLabel(part.label)} {key === "rate" ? "rate (%)" : "amount"}
+                <input inputMode="decimal" value={(taxEdits[part.id] ?? part)[key] ?? ""} placeholder="Unknown"
+                  onChange={event => {
+                    const value = event.target.value;
+                    setTaxEdits(current => ({...current, [part.id]: {...(current[part.id] ?? {amount: part.amount, rate: part.rate}), [key]: value}}));
+                  }}/>
+              </label>)}
+            </div>
+            {!!part.alternatives?.length && <p className="field-alt">Other readings: {part.alternatives.join(", ")}</p>}
+          </div>)}
+        </details>}
+      </div>}
+      <div className="breakdown-heading"><h3>Receipt details</h3></div>
       <div className="field-grid">{primaryFields.map(row)}</div>
-      <details className="extra-fields"><summary>Invoice and breakdown fields</summary>
-        <div className="field-grid">{Object.keys(fieldLabels).filter(name => !primaryFields.includes(name)).map(row)}</div>
+      <details className="extra-fields"><summary>Additional charges, rounding and invoice reference</summary>
+        <div className="field-grid">{["tip", "service_charge", "shipping", "rounding", "invoice_number"].map(row)}</div>
       </details>
       <div className="panel-foot edit-foot"><p>{pending ? `${pending} unsaved ${pending === 1 ? "change" : "changes"}` : "Edits are recorded in the receipt history."}</p>
         <button className="button primary" disabled={!pending || busy || receipt.job.state === "processing" || receipt.job.state === "queued"}>
@@ -146,7 +191,8 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
   const activeRows = useMemo(() => [...rows].reverse(), [rows]);
   function choose(field: string) {
     if (!receipt) return;
-    setSelection({id: receipt.id, field, page: receipt.fields[field]?.page ?? page});
+    const component = receipt.result.tax_summary?.components.find(part => part.id === field);
+    setSelection({id: receipt.id, field, page: receipt.fields[field]?.page ?? component?.page ?? page});
     if (window.matchMedia("(max-width: 640px)").matches) {
       document.getElementById("receipt-original")?.scrollIntoView({block:"start"});
     }
@@ -162,6 +208,11 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
     {error && <Notice>{error}</Notice>}
     {loading && !receipt && <Spinner label="Loading receipt…"/>}
     {receipt && <>
+      <div className="studio-indicators">
+        <div><span>Spending status</span><Status row={receipt}/></div>
+        <div><span>Tax evidence</span><strong>{taxStatus[receipt.result.tax_summary?.status ?? "unknown"]}</strong></div>
+        <div><span>Arithmetic reconciliation</span><strong className={`math-${receipt.result.arithmetic}`}>{receipt.result.arithmetic?.toUpperCase() ?? "UNAVAILABLE"}</strong></div>
+      </div>
       {!!receipt.flags.length && <Notice tone="note"><strong>Needs review</strong><div className="flag-list">
         {receipt.flags.map(flag => <span key={flag}>{formatFlag(flag)}</span>)}</div></Notice>}
       {receipt.job.error && receipt.inclusion !== "excluded" && <Notice tone="note">
@@ -174,11 +225,20 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
         <FieldsPane key={`${receipt.id}:${receipt.revision}`} receipt={receipt} save={save} busy={busy} choose={choose} selected={selected}/>
       </div>
       <div className="compact-grid">
-        <section className="panel"><div className="panel-head"><div><h2>Validation</h2><p>Printed total and breakdown</p></div></div>
-          <div className="kv"><p>Arithmetic check <strong className="category">{receipt.result.arithmetic ?? "Unavailable"}</strong></p>
-            <p>Calculated from breakdown <strong>{currencyText(receipt.result.expected ?? null, receipt.currency)}</strong></p>
-            <p>Tax treatment <strong className="category">{receipt.result.metadata?.tax_inclusion ?? "Unknown"}</strong></p>
-            <p>Extraction path <strong>{receipt.result.source === "ocr" ? "OCR · local rules" : receipt.result.source === "model" ? "AI + source checks" : "Processing"}</strong></p></div>
+        <section className="panel"><div className="panel-head"><div><h2>Reconciliation</h2><p>Calculation against the grand total</p></div></div>
+          {receipt.result.equation?.length ? <div className="equation">
+            {receipt.result.equation.map(term => <div key={term.key}><span>{term.key === "tax" ? ({
+              printed: "Printed tax", derived: "Derived tax", reviewed: "Reviewed tax",
+            })[receipt.result.tax_summary?.effective_source ?? "derived"] : fieldLabels[term.key] ?? term.key}</span>
+              <strong>{term.key === "subtotal" || term.amount.startsWith("-") ? "" : "+"}{currencyText(term.amount, receipt.currency, false)}</strong></div>)}
+            <div className="equation-result"><span>Calculated total</span><strong>{currencyText(receipt.result.expected ?? null, receipt.currency)}</strong></div>
+            <div><span>Grand total</span><strong>{currencyText(receipt.total, receipt.currency)}</strong></div>
+          </div> : <div className="report-content"><p>{receipt.result.arithmetic === "fail" ?
+            "Resolve the conflicting tax amounts to reconcile this receipt." : "The source does not establish a complete equation."}</p></div>}
+          <div className="kv">
+            <p>Tax treatment <strong className="category">{receipt.result.tax_treatment ?? "Unknown"}{receipt.result.tax_treatment_source === "arithmetic" ? " · inferred from amounts" : ""}</strong></p>
+            <p>Extraction path <strong>{receipt.result.source === "ocr" ? "OCR · local rules" : receipt.result.source === "model" ? "AI + source checks" : "Processing"}</strong></p>
+          </div>
         </section>
         <section className="panel"><div className="panel-head"><div><h2>Historical FX</h2><p>Reference rate for reporting</p></div><ArrowLeftRight size={17}/></div>
           {receipt.fx ? <><div className="kv"><p>Original amount <strong>{currencyText(receipt.total, receipt.currency)}</strong></p>
@@ -201,7 +261,16 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
         </div>)}</div>
       </section>}
       {!!receipt.audit.length && <section className="panel"><div className="panel-head"><div><h2>Receipt history</h2></div></div>
-        <div className="kv">{receipt.audit.map((event, index) => <p key={index}><span className="category">{event.kind.replaceAll("_", " ")} · v{event.revision}</span><strong>{new Date(event.created).toLocaleString()}</strong></p>)}</div>
+        <div className="receipt-history">{[...receipt.audit].reverse().map(event => <div key={event.revision + event.kind}>
+          <div><strong className="category">{event.kind.replaceAll("_", " ")} · v{event.revision}</strong><time>{new Date(event.created).toLocaleString()}</time></div>
+          {event.kind === "human_edit" && <ul>{Object.entries(event.data).map(([key, change]) => {
+            const entry = change as {label?: string; before: string | TaxEdit | null; after: string | TaxEdit | null};
+            const reading = (value: typeof entry.before) => value && typeof value === "object"
+              ? `${value.amount ?? "—"}${value.rate ? ` at ${value.rate}%` : ""}` : value ?? "—";
+            return <li key={key}><span>{entry.label ? taxLabel(entry.label) : fieldLabels[key] ?? key}</span>
+              <span>{reading(entry.before)} → {reading(entry.after)}</span></li>;
+          })}</ul>}
+        </div>)}</div>
       </section>}
     </>}
   </div>;

@@ -123,14 +123,17 @@ def tax_summary(fields: dict, metadata: dict, minor: Decimal | None) -> dict:
         mismatch = False
         status = "confirmed"
     effective = None
+    effective_source = None
     if status == "partial" and printed is not None and not scoped_subtotal:
         effective = printed
+        effective_source = "reviewed" if printed_field.get("status") == "confirmed" else "printed"
     elif status in ("supported", "confirmed"):
-        effective = (
-            derived
-            if scoped_subtotal or same_claim and status == "confirmed"
-            else (printed if printed is not None else derived)
-        )
+        if scoped_subtotal or same_claim and status == "confirmed" or printed is None:
+            effective = derived
+            effective_source = "reviewed" if status == "confirmed" else "derived"
+        else:
+            effective = printed
+            effective_source = "reviewed" if printed_field.get("status") == "confirmed" else "printed"
 
     def display(amount):
         return format(amount, "f") if amount is not None else None
@@ -145,6 +148,7 @@ def tax_summary(fields: dict, metadata: dict, minor: Decimal | None) -> dict:
         "printed_scope": scope,
         "derived": display(reported_derived),
         "effective": display(effective),
+        "effective_source": effective_source,
         "components": [
             {
                 **part,
