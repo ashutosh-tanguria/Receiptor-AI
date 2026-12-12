@@ -22,3 +22,7 @@ coverage/
 dist/
 
 apps/web/next-env.d.ts
+
+# Private receipt screenshots and local reference images
+/pictures/
+/pics/

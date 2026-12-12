@@ -176,16 +176,40 @@ class TaxEdit(StrictModel):
         return self
 
 
+class ClassificationEdit(StrictModel):
+    document_kind: (
+        Literal[
+            "receipt", "invoice", "refund", "payment", "history", "order_confirmation", "multiple", "unknown"
+        ]
+        | None
+    ) = None
+    total_kind: Literal["total", "paid", "balance", "unknown"] | None = None
+    direction: Literal["outgoing", "incoming", "unknown"] | None = None
+    status: (
+        Literal["successful", "pending", "failed", "refunded", "partially_refunded", "reversed", "unknown"]
+        | None
+    ) = None
+    purpose: Literal["merchant_expense", "personal_transfer", "refund", "unknown"] | None = None
+    method: str | None = Field(None, max_length=40)
+    reference: str | None = Field(None, max_length=80, pattern=r"^(?:[A-Za-z0-9][A-Za-z0-9 /.-]*)?$")
+
+
 class Correction(StrictModel):
     revision: int = Field(ge=0)
     changes: dict[str, str | None] = Field(default_factory=dict)
     confirmations: list[str] = Field(default_factory=list, max_length=len(FIELDS))
 
+    classification: ClassificationEdit | None = None
     tax_components: dict[str, TaxEdit] = Field(default_factory=dict, max_length=20)
 
     @model_validator(mode="after")
     def valid_edits(self):
-        if not self.changes and not self.confirmations and not self.tax_components:
+        if (
+            not self.changes
+            and not self.confirmations
+            and not self.tax_components
+            and not (self.classification and self.classification.model_dump(exclude_none=True))
+        ):
             raise ValueError("Select a field to edit or confirm")
         for key, value in self.changes.items():
             if (

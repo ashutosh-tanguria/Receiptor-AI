@@ -10,12 +10,12 @@ from sqlalchemy import select
 from .analytics import dashboard_data, reporting_tax
 from .db import Document, FXRow, Job, Receipt, Workspace
 from .evidence import source_payment_kind
-from .finance import financial_view, rounded
+from .finance import financial_view, merchant_payment, rounded
 from .fx import convert, fx_key, identity
-from .payments import reconciliation
+from .payments import extract_document, reconciliation
 from .schema import number
 
-POLICY = "receiptor-5"
+POLICY = "receiptor-6"
 TOTALS = (
     "verified",
     "provisional",
@@ -55,7 +55,12 @@ HELD = {"payment", "history", "order_confirmation"}
 
 
 def document_kind(row: Receipt) -> str | None:
-    return source_payment_kind(row.evidence) or row.result.get("metadata", {}).get("document_kind")
+    metadata = row.result.get("metadata", {})
+    return (
+        metadata.get("reviewed_document_kind")
+        or source_payment_kind(row.evidence)
+        or metadata.get("document_kind")
+    )
 
 
 def like(receipt: Receipt, previous: Receipt) -> str | None:
@@ -89,12 +94,20 @@ def duplicate_candidates(rows, kinds=None) -> dict[str, list[dict]]:
     previous = []
     result = {}
     for receipt, document, _ in rows:
-        held = (kinds[receipt.id] if kinds is not None else document_kind(receipt)) in HELD
+        kind = kinds[receipt.id] if kinds is not None else document_kind(receipt)
+        paid = merchant_payment(receipt.result.get("metadata", {}))
+        held = kind in HELD and not paid
+        records = extract_document(receipt, document, kind) if paid else []
+        reference = records[0]["reference_key"] if records else None
         candidates = []
-        for other, source, other_held in previous:
+        for other, source, other_held, other_reference in previous:
             reason = (
                 "exact"
                 if document.sha256 == source.sha256
+                else "payment_reference"
+                if reference
+                and reference == other_reference
+                and value(receipt, "currency") == value(other, "currency")
                 else (None if held or other_held else like(receipt, other))
             )
             if not reason:
@@ -116,7 +129,7 @@ def duplicate_candidates(rows, kinds=None) -> dict[str, list[dict]]:
                 }
             )
         result[receipt.id] = candidates
-        previous.append((receipt, document, held))
+        previous.append((receipt, document, held, reference))
     return result
 
 
@@ -153,7 +166,10 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
         fields, financial = financial_view(receipt.fields, receipt.result, receipt.evidence)
         flags = financial.get("flags", [])
         kind = kinds[receipt.id] or financial.get("metadata", {}).get("document_kind")
-        duplicate = any(c["decision"] == "confirm" or c["reason"] == "exact" for c in candidate)
+        paid = merchant_payment(financial.get("metadata", {}))
+        duplicate = any(
+            c["decision"] == "confirm" or c["reason"] in ("exact", "payment_reference") for c in candidate
+        )
         financial_ready = (
             not flags
             and not duplicate
@@ -175,7 +191,7 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
             status = "excluded"
         elif job.state in ("queued", "processing"):
             status = "processing"
-        elif kind in HELD or "REFUND_DIRECTION_REVIEW" in flags:
+        elif kind in HELD and not paid or "REFUND_DIRECTION_REVIEW" in flags:
             status = "payment_held"
         elif any(c["decision"] is None for c in candidate):
             status = "possible_duplicate"
@@ -206,6 +222,7 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
                 "revision": receipt.revision,
                 "merchant": value(receipt, "merchant"),
                 "document_kind": kind,
+                "merchant_payment": paid,
                 "source_type": "manual" if receipt.result.get("source") == "manual" else "document",
                 "extraction_source": receipt.result.get("source"),
                 "financial_ready": bool(financial_ready),

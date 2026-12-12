@@ -400,7 +400,7 @@ def group_view(session, group, rows):
 def eligible_receipt(row, currency):
     return (
         row["currency"] == currency
-        and row["document_kind"] in ("receipt", "invoice")
+        and (row["document_kind"] in ("receipt", "invoice") or row.get("merchant_payment"))
         and row["financial_ready"]
         and (number(row["total"]) or 0) > 0
     )

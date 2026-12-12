@@ -12,14 +12,14 @@ from pydantic import Field, StringConstraints
 from sqlalchemy import select
 
 from .db import PaymentDecision, PaymentImport, digest
-from .evidence import good_line, parse_amount, payment_money_claims, simplify, source_date
+from .evidence import good_line, parse_amount, payment_money_claims, payment_names, simplify, source_date
 from .finance import rounded, units
 from .schema import StrictModel, exponent, number
 
 MAX_ROWS = 50
 CSV_FIELDS = ("merchant", "date", "amount", "debit", "credit", "currency", "direction", "status", "reference")
 REF = re.compile(
-    r"^(?:ref(?:erence)?(?:\s+(?:number|no\.?))?|(?:upi\s+)?transaction\s+id|utr)\s*[:#]?\s*([\w*-]+)$",
+    r"^(?:ref(?:erence)?(?:\s+(?:number|no\.?))?|(?:upi\s+)?transaction\s+(?:id|ref(?:erence)?(?:\s+(?:id|number|no\.?))?)|utr(?:\s+(?:number|no\.?))?)\s*[:#]?\s*([\w*-]+)$",
     re.IGNORECASE,
 )
 TRANSFER_NAME = re.compile(r"^(?:paid to|sent to|received from|payee|merchant)\s*:?\s+(.+)$", re.IGNORECASE)
@@ -87,9 +87,14 @@ def direction_of(text):
     )
 
 
-def payment_record(identifier, *, merchant, day, currency, amount, status, direction, reference, **source):
+def reference_identity(reference):
     ref = re.sub(r"[^a-z0-9]", "", simplify(reference or ""))
-    trustworthy = bool(len(ref) >= 8 and not re.search(r"[*•…]|\b[xX]{3,}", reference or ""))
+    trustworthy = len(ref) >= 8 and not re.search(r"[*•…]|\b[xX]{3,}", reference or "")
+    return (f"••••{ref[-4:]}" if len(ref) >= 4 else None, digest(ref) if trustworthy else None)
+
+
+def payment_record(identifier, *, merchant, day, currency, amount, status, direction, reference, **source):
+    masked, reference_key = reference_identity(reference)
     issues = [
         field for field, value in (("amount", amount), ("currency", currency), ("date", day)) if value is None
     ]
@@ -105,8 +110,8 @@ def payment_record(identifier, *, merchant, day, currency, amount, status, direc
         "amount": amount,
         "status": status,
         "direction": direction,
-        "reference": f"••••{ref[-4:]}" if len(ref) >= 4 else None,
-        "reference_key": digest(ref) if trustworthy else None,
+        "reference": masked,
+        "reference_key": reference_key,
         "issues": issues,
         **source,
     }
@@ -123,6 +128,7 @@ def amount_of(raw, currency):
 
 def extract_record(lines, receipt_id, filename, *, history):
     refs = []
+    utrs = []
     dates = []
     states = []
     directions = []
@@ -135,7 +141,7 @@ def extract_record(lines, receipt_id, filename, *, history):
         text = simplify(original)
         reference = REF.match(original)
         if reference:
-            refs.append((reference[1], line))
+            (utrs if text.startswith("utr") else refs).append((reference[1], line))
             continue
         day = source_date(text)
         if day:
@@ -159,6 +165,7 @@ def extract_record(lines, receipt_id, filename, *, history):
             and re.match(r"^[\w][\w .&'’()/-]{1,100}$", original)
         ):
             loose_names.append((original, line))
+    refs = utrs or refs
     for (code, raw), line in payment_money_claims(lines, history=history):
         if (amount := amount_of(raw, code)) is not None:
             claims.append((abs(amount), line))
@@ -168,7 +175,7 @@ def extract_record(lines, receipt_id, filename, *, history):
     currency = one(value for value, _ in currencies)
     if amount is not None and currency and amount % units(currency):
         amount = None
-    name_candidates = names or loose_names
+    name_candidates = names or (list(payment_names(lines)) if not history else loose_names)
     refs_for_fields = {}
     for field, candidates in (
         ("amount", claims),
@@ -204,9 +211,31 @@ def extract_record(lines, receipt_id, filename, *, history):
 
 def extract_document(receipt, document, kind):
     lines = [line for line in receipt.evidence if good_line(line)]
-    if kind == "payment" and lines:
-        record = extract_record(lines, receipt.id, document.name, history=False)
-        return [reviewed_payment(record, getattr(receipt, "fields", {}))]
+    if kind == "payment":
+        record = (
+            extract_record(lines, receipt.id, document.name, history=False)
+            if lines
+            else payment_record(
+                f"{receipt.id}:review",
+                merchant=None,
+                day=None,
+                currency=None,
+                amount=None,
+                status="unknown",
+                direction="unknown",
+                reference=None,
+                receipt_id=receipt.id,
+                filename=document.name,
+                page=1,
+                evidence={},
+                csv_row=None,
+            )
+        )
+        return [
+            reviewed_payment(
+                record, receipt.fields, receipt.result.get("metadata", {}).get("payment_review", {})
+            )
+        ]
     if kind != "history":
         return []
     blocks = []
@@ -223,7 +252,7 @@ def extract_document(receipt, document, kind):
     return [extract_record(block, receipt.id, document.name, history=True) for block in blocks[:MAX_ROWS]]
 
 
-def reviewed_payment(record, fields):
+def reviewed_payment(record, fields, classification):
     reviewed = {
         key: field["value"]
         for key, name in (
@@ -234,9 +263,13 @@ def reviewed_payment(record, fields):
         )
         if (field := fields.get(name, {})).get("source_kind") == "human"
     }
+    reviewed.update({key: classification[key] for key in ("direction", "status") if key in classification})
+    if "reference" in classification:
+        masked, digest_key = reference_identity(classification["reference"])
+        reviewed.update(reference=masked, reference_key=digest_key)
     if not reviewed:
         return record
-    original = {key: record[key] for key in reviewed}
+    original = {key: record[key] for key in reviewed if key != "reference_key"}
     record.update(reviewed)
     amount = number(record["amount"])
     code = record["currency"]
@@ -249,8 +282,14 @@ def reviewed_payment(record, fields):
         if amount is not None
         else None
     )
-    record["issues"] = [issue for issue in record["issues"] if issue not in ("date", "amount", "currency")]
+    record["issues"] = [
+        issue
+        for issue in record["issues"]
+        if issue not in ("date", "amount", "currency", "direction", "status")
+    ]
     record["issues"].extend(key for key in ("date", "amount", "currency") if not record[key])
+    record["issues"].extend(key for key in ("direction", "status") if record[key] == "unknown")
+    record["purpose"] = classification.get("purpose")
     record["reviewed_source_readings"] = original
     return record
 
@@ -393,6 +432,7 @@ def reconciliation(session, workspace, raw_rows, ledger_rows, *, details):
         row = ledger_by_id[receipt.id]
         if (
             row["document_kind"] not in ("payment", "history")
+            or row.get("merchant_payment")
             or job.state in ("queued", "processing")
             or any(candidate["reason"] == "exact" for candidate in row["duplicates"])
         ):
@@ -458,6 +498,7 @@ def reconciliation(session, workspace, raw_rows, ledger_rows, *, details):
         eligible = (
             not ref_conflict
             and not primary["issues"]
+            and primary.get("purpose") != "personal_transfer"
             and (primary["status"], primary["direction"])
             in (("successful", "outgoing"), ("refunded", "incoming"))
         )

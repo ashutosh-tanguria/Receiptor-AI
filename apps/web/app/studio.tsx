@@ -2,15 +2,31 @@
 
 import { ArrowDownToLine, ArrowLeftRight, ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FileScan, FileText, LocateFixed, RotateCcw, RotateCw, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { api, categories, currencyText, download, fieldLabels, formatFlag, needsReview, processingMessage, taxLabel, type Field, type Receipt, type Row, type TaxEdit } from "./domain";
+import { api, categories, currencyText, download, fieldLabels, formatFlag, needsReview, processingMessage, taxLabel, type Classification, type Field, type Receipt, type Row, type TaxEdit } from "./domain";
 import { Empty, Notice, Spinner, Status } from "./ui";
 
 type Props = {
   focusEvidence?: string;
   receipt: Receipt | null; rows: Row[]; loading: boolean; error: string; token: string;
-  open: (id: string) => void; save: (receipt: Receipt, changes: Record<string,string|null>, confirmations: string[], taxComponents: Record<string, TaxEdit>) => Promise<boolean>;
+  open: (id: string) => void; save: (receipt: Receipt, changes: Record<string,string|null>, confirmations: string[], taxComponents: Record<string, TaxEdit>, classification: Record<string, string>) => Promise<boolean>;
   retry: (id: string) => void; retryFx: (id: string) => void; decide: (receipt: Receipt, candidate: string, action: string) => void; busy: boolean;
 };
+const classificationOptions = {
+  document_kind: ["unknown", "receipt", "invoice", "refund", "payment", "history", "order_confirmation", "multiple"],
+  total_kind: ["unknown", "total", "paid", "balance"],
+  direction: ["unknown", "outgoing", "incoming"],
+  status: ["unknown", "successful", "pending", "failed", "refunded", "partially_refunded", "reversed"],
+  purpose: ["unknown", "merchant_expense", "personal_transfer", "refund"],
+};
+const classificationLabels = {
+  document_kind: "Document type", total_kind: "Amount means", direction: "Payment direction",
+  status: "Payment status", purpose: "Payment purpose", method: "Payment method", reference: "Transaction reference",
+};
+const optionLabels: Record<string, string> = {
+  total: "Grand total", paid: "Amount paid", balance: "Balance due",
+  payment: "Payment confirmation", history: "Transaction history", multiple: "Multiple documents",
+};
+const optionLabel = (value: string) => optionLabels[value] ?? value.replaceAll("_", " ").replace(/^./, ch => ch.toUpperCase());
 const primaryFields = ["merchant", "date", "currency", "category"];
 const taxStatus: Record<string, string> = {
   supported: "Source-backed", confirmed: "User confirmed", partial: "Incomplete",
@@ -148,13 +164,23 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
     const normalized = {rate: edit.rate?.trim() || null, amount: edit.amount?.trim() || null};
     return normalized.amount !== part.amount || normalized.rate !== part.rate ? [[part.id, normalized]] : [];
   }));
-  const pending = submitted.length + checked.length + Object.keys(componentPatch).length;
+  const [classification, setClassification] = useState<Record<string, string>>({});
+  const current = receipt.classification;
+  const draftClass = {...current, ...classification};
+  const payment = draftClass.document_kind === "payment";
+  const classificationPatch = Object.fromEntries(Object.entries(classification).filter(([key, value]) =>
+    key === "reference" ? !!value.trim() : value !== current[key as keyof Classification]));
+  if (payment && draftClass.purpose === "merchant_expense" && Object.keys(classificationPatch).length) {
+    Object.assign(classificationPatch, {direction: draftClass.direction, status: draftClass.status,
+      purpose: draftClass.purpose, total_kind: draftClass.total_kind});
+  }
+  const pending = Object.keys(classificationPatch).length + submitted.length + checked.length + Object.keys(componentPatch).length;
   async function submit(event: FormEvent) {
     event.preventDefault();
     const patch = Object.fromEntries(submitted.map(name => [name, changes[name].trim() || null]));
     const advance = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "next";
-    if (pending && !await save(receipt, patch, checked, componentPatch)) return;
-    setChanges({}); setConfirm({}); setTaxEdits({});
+    if (pending && !await save(receipt, patch, checked, componentPatch, classificationPatch)) return;
+    setChanges({}); setConfirm({}); setTaxEdits({}); setClassification({});
     if (advance) next?.();
   }
   function row(name: string) { return <FieldRow key={name} name={name} field={receipt.fields[name]} draft={changes[name]}
@@ -164,6 +190,23 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
   return <section className="panel fields">
     <div className="panel-head"><div><h2>Extracted fields</h2><p>Review values and record any corrections</p></div><span className="counter">v{receipt.revision}</span></div>
     <form onSubmit={submit}>
+      <div className="breakdown-heading"><h3>Document classification</h3></div>
+      <div className="field-grid classification-grid">
+        {(payment ? ["document_kind", "total_kind", "direction", "status", "purpose"] as const :
+          ["document_kind", "total_kind"] as const).map(key =>
+          <label key={key}>{classificationLabels[key]}
+            <select value={draftClass[key]} disabled={key === "document_kind" && ["payment", "history", "multiple"].includes(current.document_kind)}
+              onChange={event => setClassification(old => ({...old, [key]: event.target.value}))}>
+              {classificationOptions[key].map(value => <option key={value} value={value}>{optionLabel(value)}</option>)}
+            </select>
+          </label>)}
+        {payment && <>
+          <label>Payment method<input maxLength={40} value={draftClass.method} onChange={event => setClassification(old => ({...old, method: event.target.value}))}/></label>
+          <label>Transaction reference or UTR<input maxLength={80} value={classification.reference ?? ""} placeholder={current.masked_reference ?? "Optional"}
+            onChange={event => setClassification(old => ({...old, reference: event.target.value}))}/></label>
+        </>}
+      </div>
+      {payment && <p className="tax-scope">To include a purchase, confirm an outgoing, successful merchant expense and select Amount paid. Confirm the merchant, date, currency and amount below.</p>}
       <div className="breakdown-heading"><h3>Financial breakdown</h3><span>{receipt.currency ?? "Currency unknown"}</span></div>
       <div className="field-grid">{["subtotal", "discount", "tax", "total"].map(row)}</div>
         <details className="extra-fields derivation"><summary>How the total was checked</summary>
@@ -299,10 +342,10 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
       {!!receipt.duplicates.length && <section className="panel"><div className="panel-head"><div><h2>Duplicate review</h2><p>Resolve matching records to control how they enter the total.</p></div></div>
         <div className="duplicates">{receipt.duplicates.map(candidate => <div key={candidate.receipt_id}>
           <button className="text-button" onClick={() => open(candidate.receipt_id)}>{candidate.filename} <ArrowUpRight size={14}/></button>
-          <p>{candidate.reason === "exact" ? "Identical source file" : candidate.reason === "invoice" ? "Matching merchant and invoice reference" : "Similar merchant, date, currency and amount"}
+          <p>{candidate.reason === "exact" ? "Identical source file" : candidate.reason === "payment_reference" ? "Matching transaction reference" : candidate.reason === "invoice" ? "Matching merchant and invoice reference" : "Similar merchant, date, currency and amount"}
             {candidate.decision ? ` · ${candidate.decision.replaceAll("_", " ")}` : ""}</p>
           <div className="inline-actions"><button className="button secondary small" disabled={busy} onClick={() => decide(receipt, candidate.receipt_id, "confirm")}>Exclude this copy</button>
-            {candidate.reason !== "exact" && <button className="button secondary small" disabled={busy} onClick={() => decide(receipt, candidate.receipt_id, "keep_both")}>Keep both</button>}
+            {!["exact", "payment_reference"].includes(candidate.reason) && <button className="button secondary small" disabled={busy} onClick={() => decide(receipt, candidate.receipt_id, "keep_both")}>Keep both</button>}
             {candidate.decision && <button className="text-button" disabled={busy} onClick={() => decide(receipt, candidate.receipt_id, "restore")}>Undo decision</button>}</div>
         </div>)}</div>
       </section>}
@@ -316,7 +359,7 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
             const entry = change as {label?: string; before: string | TaxEdit | null; after: string | TaxEdit | null};
             const reading = (value: typeof entry.before) => value && typeof value === "object"
               ? `${value.amount ?? "—"}${value.rate ? ` at ${value.rate}%` : ""}` : value ?? "—";
-            return <li key={key}><span>{entry.label ? taxLabel(entry.label) : fieldLabels[key] ?? key}</span>
+            return <li key={key}><span>{entry.label ? taxLabel(entry.label) : fieldLabels[key] ?? classificationLabels[key.replace(/^payment_/, "") as keyof typeof classificationLabels] ?? key}</span>
               <span>{reading(entry.before)} → {reading(entry.after)}</span></li>;
           })}</ul>}
         </div>)}</div>

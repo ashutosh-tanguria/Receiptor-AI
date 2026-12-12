@@ -328,10 +328,10 @@ function App() {
     } catch (err) { setNotice(readableError(err)); return false; }
     finally { setBusy(false); }
   }
-  function saveReceipt(target: Receipt, changes: Record<string,string|null>, confirmations: string[], taxComponents: Record<string, TaxEdit>) {
+  function saveReceipt(target: Receipt, changes: Record<string,string|null>, confirmations: string[], taxComponents: Record<string, TaxEdit>, classification: Record<string, string>) {
     return mutate(async () => {
       await json(`/api/receipts/${target.id}`, work?.token, {
-        method:"PATCH",body:JSON.stringify({revision:target.revision, changes, confirmations, tax_components: taxComponents}),
+        method:"PATCH",body:JSON.stringify({revision:target.revision, changes, confirmations, tax_components: taxComponents, classification}),
       });
       if (work) await Promise.all([loadReceipt(target.id, false), refresh(work)]);
     }, "Corrections saved.");

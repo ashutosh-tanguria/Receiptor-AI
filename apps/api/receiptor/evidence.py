@@ -51,7 +51,9 @@ CATEGORY_HINTS = {
     "office": r"stationery|office supplies|printing",
 }
 ITEM = re.compile(r"^(.{1,100}?)\s*[x×]\s*([\d.,]+)\s*@\s*([\d.,]+)\s*=\s*([\d.,]+)\s*$", re.IGNORECASE)
-PAYMENT_HEADING = re.compile(r"^payment (?:confirmation|successful|succeeded|failed|pending|declined)\b")
+PAYMENT_HEADING = re.compile(
+    r"^(?:payment|transaction|upi transfer|bank transfer) (?:confirmation|successful|succeeded|completed|failed|pending|declined)\b"
+)
 HISTORY_HEADING = re.compile(r"^(?:payment|transaction) history\b")
 HISTORY_ROW = re.compile(r"\b(?:debit|credit)[^a-z]{1,6}(?:success(?:ful)?|failed|pending)\b")
 ORDER_HEADING = re.compile(r"^order (?:confirmation|placed|cancelled|canceled|confirmed)\b")
@@ -127,7 +129,7 @@ def payment_money_claims(lines: list[dict], *, history: bool = False):
         previous[(line["page"], line["kind"])] = simplify(text).rstrip(":")
         if not PAYMENT_AMOUNT_LABEL.match(text) and re.fullmatch(
             r"(?:(?:available|closing|opening|account|wallet|remaining) )?balance|"
-            r"(?:service |transfer |processing )?fees?|cashback|reward|tax|discount",
+            r"(?:service |transfer |processing )?fees?|(?:cashback|rewards?|discount|offers?)(?: (?:up to|earned|available))?|tax",
             before,
         ):
             continue
@@ -186,6 +188,40 @@ def source_date(text: str) -> str | None:
     return None
 
 
+def payment_names(lines):
+    for label in lines:
+        if not good_line(label):
+            continue
+        label_text = label["text"].strip()
+        inline = re.match(
+            r"^(?:paid to|sent to|received from|payee|merchant)\s*:?\s+(.+)$", label_text, re.IGNORECASE
+        )
+        if inline:
+            yield inline[1][:120], label
+        elif re.fullmatch(
+            r"(?:paid to|sent to|received from|payee|merchant)\s*:?", label_text, re.IGNORECASE
+        ) and label.get("box"):
+            x, y, _, height = label["box"]
+            choices = [
+                line
+                for line in lines
+                if good_line(line)
+                and line.get("box")
+                and line["page"] == label["page"]
+                and x - height <= line["box"][0] <= x + height * 6
+                and y < line["box"][1] <= y + height * 5
+                and re.fullmatch(r"[^\W\d_][\w .'’&-]{1,95}", line["text"].strip())
+                and not re.search(
+                    r"^(?:debited|credited|transaction|payment|bank|UPI|transfer details)\b",
+                    line["text"],
+                    re.IGNORECASE,
+                )
+            ]
+            if choices:
+                line = min(choices, key=lambda item: item["box"][1])
+                yield line["text"].strip(), line
+
+
 def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
     found = defaultdict(list)
     currency = source_money_currency(lines)
@@ -222,6 +258,7 @@ def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
             if code := money_currency(scope):
                 found["currency"].append((code, line))
     if payment:
+        found["merchant"] = list(payment_names(lines))
         for (code, amount), line in payment_money_claims(lines):
             found["total"].append((amount, line))
             if code:
@@ -345,7 +382,9 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
     payment = source_payment_kind(lines) == "payment"
     for name in FIELDS:
         field = getattr(extraction, name)
-        if (name in MONEY_FIELDS and name != "total") or (payment and name in ("total", "currency", "date")):
+        if (name in MONEY_FIELDS and name != "total") or (
+            payment and name in ("total", "currency", "date", "merchant")
+        ):
             readings = [(value, line) for value, line in candidates.get(name, []) if good_line(line)]
             if (
                 readings
@@ -374,7 +413,7 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
             fields[name] = field_status(value, "medium", "inferred", "Inferred expense category", **meta)
             continue
         options = candidates.get(name, [])
-        if name == "merchant":
+        if name == "merchant" and not options:
             options = [
                 (line["text"], line)
                 for line in lines
@@ -552,7 +591,8 @@ def local_extract(lines: list[dict]) -> Extraction:
         claims[field] = Claim(value=value, quote=line["text"][:300], raw_text=value, page=line["page"])
     first_page = [line for line in lines if line["page"] == 1]
     first_page.sort(key=lambda line: line["kind"] != "pdf_text")
-    for line in first_page[:12]:
+    source_kind = source_payment_kind(lines)
+    for line in first_page[:12] if source_kind != "payment" else ():
         text = simplify(line["text"])
         if (
             not re.search(r"receipt|synthetic|invoice|facture|tax invoice|credit note|total|sample\s*-", text)
@@ -588,7 +628,7 @@ def local_extract(lines: list[dict]) -> Extraction:
         for line in lines
         if good_line(line)
     )
-    kind = source_payment_kind(lines) or (
+    kind = source_kind or (
         "refund" if refund else "invoice" if invoice else "receipt" if claims else "unknown"
     )
     tax_lines = " ".join(simplify(line["text"]) for _, line in candidates.get("tax", []))

@@ -175,6 +175,16 @@ def tax_summary(fields: dict, metadata: dict, minor: Decimal | None) -> dict:
     }
 
 
+def merchant_payment(metadata):
+    review = metadata.get("payment_review", {})
+    return (
+        metadata.get("document_kind") == "payment"
+        and metadata.get("total_kind") == "paid"
+        and (review.get("direction"), review.get("status"), review.get("purpose"))
+        == ("outgoing", "successful", "merchant_expense")
+    )
+
+
 def finance(fields: dict, metadata: dict) -> dict:
     amounts = {field: number(fields.get(field, {}).get("value")) for field in MONEY}
     total, subtotal = (amounts[key] for key in ("total", "subtotal"))
@@ -210,10 +220,15 @@ def finance(fields: dict, metadata: dict) -> dict:
         flags.append("UNREADABLE_ADJUSTMENT")
     if any(fields.get(key, {}).get("status") == "conflict" for key in ("subtotal", "discount", *ADJUSTMENTS)):
         flags.append("CONFLICT_BREAKDOWN")
-    if metadata["document_kind"] not in ("receipt", "invoice", "refund"):
+    payment_expense = merchant_payment(metadata)
+    if metadata["document_kind"] not in ("receipt", "invoice", "refund") and not payment_expense:
         flags.append("DOCUMENT_KIND_REVIEW")
-    if metadata["total_kind"] not in ("total", "unknown") or metadata["total_kind"] == "unknown" and total:
+    if not payment_expense and (
+        metadata["total_kind"] not in ("total", "unknown") or metadata["total_kind"] == "unknown" and total
+    ):
         flags.append("TOTAL_SEMANTICS_REVIEW")
+    if payment_expense and total is not None and total <= 0:
+        flags.append("PAYMENT_AMOUNT_REVIEW")
     if minor and any(amount is not None and amount % minor for amount in amounts.values()):
         flags.append("INVALID_MINOR_UNIT")
     if total is not None and total < 0 and not metadata.get("refund_evidence"):

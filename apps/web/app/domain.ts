@@ -53,7 +53,9 @@ export const taxLabel = (label: string) => ({
   cgst: "CGST", sgst: "SGST", igst: "IGST", utgst: "UTGST", gst: "GST", vat: "VAT", cess: "Cess",
   "sales tax": "Sales tax", tax: "Unallocated tax",
 })[label] ?? label;
+export type Classification = Record<"document_kind" | "total_kind" | "direction" | "status" | "purpose" | "method", string> & {masked_reference?: string | null};
 export type Receipt = Row & {
+  classification: Classification;
   fields: Record<string, Field>; evidence: Evidence[]; fingerprint: string;
   payment_reread_available?: boolean;
   result: {

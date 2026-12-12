@@ -15,7 +15,7 @@ type Connection = {available: boolean; connected: boolean; connected_at: string 
 type Pairing = {url: string; expires: number};
 const notificationOptions = [
   ["processing", "Processing failures"],
-  ["financial", "Automatic verification, refunds and duplicates"],
+  ["financial", "Verified expenses, refunds and duplicates"],
   ["review", "Review required"],
   ["reconciliation", "Payment reconciliation"],
   ["shared", "Shared expenses, contributions and settlements"],

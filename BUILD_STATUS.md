@@ -1,5 +1,13 @@
 # Receiptor AI build status
 
+## Payment review checkpoint
+
+December 13, 2026, 01:36 IST. Started from `33e11a3`. No staged work was present. The local PhonePe image is ignored by Git.
+
+- Verification Studio records document type, amount semantics, payment direction, status, purpose, method and UTR. An explicitly confirmed outgoing merchant payment can enter verified spending when the essential fields and FX pass. Incoming transfers, failed and pending payments, and personal transfers stay held. A matching reference excludes repeated payment evidence. A matching later invoice is held for duplicate review.
+- Manual verification and later FX resolution publish a durable, scoped outcome after the financial commit. Unchanged saves produce no new revision or notification. The existing Telegram pairing and quiet hours remain in use.
+- `scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q --tb=short` passed 64 tests with a compressed dark-mode receipt, ignored cashback, exact INR 50 inclusion, a later matching invoice, and a simulated Telegram transition with secure links. Next.js lint, typecheck and production build passed. Full private-image extraction and real paired-chat delivery remain unverified.
+
 ## Final receipt outcomes and financial assistant
 
 December 12, 2026, 22:06 IST. Started from `1cbe91d` on the deployed `main` branch.

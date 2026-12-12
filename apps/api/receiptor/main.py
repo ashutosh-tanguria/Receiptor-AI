@@ -37,14 +37,22 @@ from .db import (
     new_token,
 )
 from .documents import clean_filename, ocr_installed
-from .evidence import field_status
+from .evidence import field_status, source_payment_method
 from .finance import finance, financial_view, units
 from .financial_queries import extended_answer
 from .fx import RETRY_DELAYS, fx_key
 from .group_routes import register_group_routes
 from .ledger import duplicate_candidates, make_snapshot, needed_rate, render_csv, rows_for
-from .notifications import NotificationDelivery, outcome, receipt_details, spending_status
-from .payments import CSVInput, ReconcileInput, csv_payment_rows, public_reconciliation, visible_record
+from .notifications import NotificationDelivery, outcome, receipt_details
+from .payments import (
+    CSVInput,
+    ReconcileInput,
+    csv_payment_rows,
+    extract_document,
+    public_reconciliation,
+    reference_identity,
+    visible_record,
+)
 from .providers import ProviderPool
 from .reports import render_pdf
 from .schema import (
@@ -603,8 +611,26 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     .order_by(Audit.created)
                 )
             ]
+            document = scoped(session, Document, receipt.document_id, workspace)
+            records = (
+                extract_document(receipt, document, row["document_kind"])
+                if row["document_kind"] == "payment"
+                else []
+            )
+            payment = records[0] if records else {}
             return {
                 **row,
+                "classification": {
+                    "document_kind": row["document_kind"] or "unknown",
+                    "total_kind": financial.get("metadata", {}).get("total_kind", "unknown"),
+                    "direction": payment.get("direction", "unknown"),
+                    "status": payment.get("status", "unknown"),
+                    "purpose": payment.get("purpose") or "unknown",
+                    "method": financial.get("metadata", {}).get("payment_review", {}).get("method")
+                    or source_payment_method(receipt.evidence)
+                    or "",
+                    "masked_reference": payment.get("reference"),
+                },
                 "fields": fields,
                 "evidence": receipt.evidence,
                 "result": financial,
@@ -658,12 +684,9 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
         with db.session(write=True) as session:
             workspace, receipt, _ = checked_edit(session, authorization, receipt_id, body.revision)
             saved_fields, saved_result = financial_view(receipt.fields, receipt.result, receipt.evidence)
-            was_refund = False
-            if saved_result.get("metadata", {}).get("document_kind") == "refund":
-                prior = next(
-                    row for row in make_snapshot(session, workspace)["rows"] if row["id"] == receipt.id
-                )
-                was_refund = prior["financial_ready"] and bool(prior["fx"])
+            previous = next(
+                row for row in make_snapshot(session, workspace)["rows"] if row["id"] == receipt.id
+            )
             fields = dict(saved_fields)
             changes = {}
             for name in set(body.changes) | set(body.confirmations):
@@ -675,6 +698,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     if value is None:
                         error(422, "empty_confirmation", "Enter a value before confirming a missing field")
                 same_value = value == prior["value"]
+                if same_value and prior.get("source_kind") == "human":
+                    continue
                 fields[name] = {
                     **prior,
                     "value": value,
@@ -700,6 +725,46 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 "total_kind"
             ) in (None, "unknown", "total"):
                 metadata["total_kind"] = "total"
+            if body.classification:
+                classification = body.classification.model_dump(exclude_none=True)
+                current_kind = previous["document_kind"]
+                new_kind = classification.pop("document_kind", current_kind)
+                if current_kind in ("payment", "history", "multiple") and new_kind != current_kind:
+                    error(
+                        422,
+                        "source_kind_conflict",
+                        "A payment or multi-transaction source must keep its document type.",
+                    )
+                if (
+                    new_kind
+                    and classification
+                    and new_kind != "payment"
+                    and set(classification) - {"total_kind"}
+                ):
+                    error(422, "payment_classification", "Payment details require a single payment document.")
+                if new_kind and new_kind != current_kind:
+                    changes["document_kind"] = {"before": current_kind, "after": new_kind}
+                    metadata.update(document_kind=new_kind, reviewed_document_kind=new_kind)
+                total_kind = classification.pop("total_kind", None)
+                if total_kind is not None and total_kind != saved_result.get("metadata", {}).get(
+                    "total_kind"
+                ):
+                    changes["total_kind"] = {
+                        "before": saved_result.get("metadata", {}).get("total_kind"),
+                        "after": total_kind,
+                    }
+                    metadata["total_kind"] = total_kind
+                review = dict(metadata.get("payment_review", {}))
+                for key, updated in classification.items():
+                    if updated != review.get(key):
+                        before = review.get(key)
+                        changes[f"payment_{key}"] = {
+                            "before": reference_identity(before)[0] if key == "reference" else before,
+                            "after": reference_identity(updated)[0] if key == "reference" else updated,
+                        }
+                        review[key] = updated
+                if review:
+                    metadata["payment_review"] = review
             tax_edits = dict(body.tax_components)
             if "tax" in changes:
                 original_ref = saved_fields.get("tax", {}).get("evidence_ref")
@@ -720,6 +785,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     part = parts[key]
                     updated = edit.model_dump()
                     before = {name: part[name] for name in updated}
+                    if before == updated and part["status"] in ("confirmed", "missing"):
+                        continue
                     changes[f"tax_component:{key}"] = {
                         "label": part["label"],
                         "before": before,
@@ -736,6 +803,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                         confidence="high" if edit.amount is not None else "unknown",
                     )
                 metadata["tax_components"] = list(parts.values())
+            if not changes:
+                return {"id": receipt.id, "revision": receipt.revision}
             math = finance(fields, metadata)
             receipt.fields = fields
             receipt.result = {
@@ -756,20 +825,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     data=changes,
                 )
             )
-            if not was_refund and metadata["document_kind"] == "refund" and not math["flags"]:
-                session.flush()
-                row = next(
-                    row for row in make_snapshot(session, workspace)["rows"] if row["id"] == receipt.id
-                )
-                if row["financial_ready"] and row["fx"]:
-                    service.notify(
-                        session,
-                        workspace.id,
-                        f"refund:{receipt.id}:{receipt.revision}",
-                        "financial",
-                        outcome("REFUND RECEIVED", receipt_details(row) + "\n\n" + spending_status(row)),
-                        receipt_id=receipt.id,
-                    )
+            service.notify_review_transition(session, workspace, receipt, previous)
             result = {"id": receipt.id, "revision": receipt.revision}
         service.wake.set()
         return result
@@ -832,13 +888,18 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             )
             if candidate is None:
                 error(404, "candidate_not_found", "Duplicate candidate is no longer available")
-            if candidate["reason"] == "exact" and body.action == "keep_both":
-                error(422, "exact_duplicate", "Identical files are preserved and counted once")
+            if candidate["reason"] in ("exact", "payment_reference") and body.action == "keep_both":
+                error(422, "exact_duplicate", "Identical files or payment references are counted once")
+            previous = next(
+                row for row in make_snapshot(session, workspace)["rows"] if row["id"] == receipt.id
+            )
             decisions = dict(receipt.decisions)
             if body.action == "restore":
                 decisions.pop(body.candidate_id, None)
             else:
                 decisions[body.candidate_id] = {"action": body.action, "signature": candidate["signature"]}
+            if decisions == receipt.decisions:
+                return {"revision": receipt.revision}
             receipt.decisions = decisions
             receipt.revision += 1
             session.add(
@@ -850,6 +911,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     data=body.model_dump(),
                 )
             )
+            service.notify_review_transition(session, workspace, receipt, previous)
             if body.action == "confirm" and candidate["reason"] != "exact":
                 summary = {
                     field: receipt.fields.get(field, {}).get("value")

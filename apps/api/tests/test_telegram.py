@@ -447,6 +447,73 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
         process()
         assert detail(refund)["inclusion"] == "verified"
 
+        # A compressed wallet document remains held until an explicit financial decision.
+        wallet_lines = [
+            "Transaction Successful",
+            "Paid to Alder Cafe",
+            "Date: 2026-12-07",
+            "Amount paid: INR 50.00",
+            "UTR: 671248934599",
+            "Cashback",
+            "INR 900.00",
+        ]
+        wallet_image = synthetic(wallet_lines)
+        from PIL import ImageOps
+
+        with Image.open(io.BytesIO(wallet_image)) as image:
+            buffer = io.BytesIO()
+            ImageOps.invert(image).save(buffer, "JPEG", quality=55)
+        wallet = upload("wallet.jpg", buffer.getvalue())
+        process()
+        wallet_row = detail(wallet)
+        assert wallet_row["inclusion"] == "payment_held"
+        assert wallet_row["classification"]["status"] == "successful"
+        assert wallet_row["fields"]["total"]["value"] == "50.00"
+        assert wallet_row["tax"] is None
+
+        def classify(identifier, **changes):
+            row = detail(identifier)
+            values = {
+                "total_kind": "paid",
+                "direction": "outgoing",
+                "status": "successful",
+                "purpose": "merchant_expense",
+                **changes,
+            }
+            response = client.patch(
+                f"/api/receipts/{identifier}",
+                headers=auth,
+                json={"revision": row["revision"], "classification": values},
+            )
+            assert response.status_code == 200, response.text
+            return response.json()["revision"]
+
+        for held in (
+            {"direction": "incoming"},
+            {"status": "pending"},
+            {"status": "failed"},
+            {"purpose": "personal_transfer"},
+        ):
+            classify(wallet, **held)
+            assert detail(wallet)["inclusion"] == "payment_held"
+        saved_revision = classify(wallet)
+        assert detail(wallet)["inclusion"] == "verified"
+        assert classify(wallet) == saved_revision
+
+        repeat = upload("wallet-resaved.png", wallet_image)
+        process()
+        classify(repeat)
+        assert detail(repeat)["inclusion"] == "excluded"
+        invoice = upload(
+            "matching-invoice.png",
+            synthetic(
+                ["Alder Cafe", "Tax Invoice", "Date: 2026-12-07", "Invoice Total INR 50.00"],
+            ),
+        )
+        process()
+        assert detail(invoice)["inclusion"] == "possible_duplicate"
+        assert detail(invoice)["duplicates"][0]["receipt_id"] == wallet
+
         group_id = client.post(
             f"{path}/groups",
             headers=auth,
@@ -535,6 +602,14 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
         ):
             assert routine not in body
         assert body.count("PAYMENT RECONCILED") == 1
+        wallet_outcomes = [
+            message
+            for message in messages
+            if wallet in json.dumps(message["reply_markup"]) and "EXPENSE VERIFIED" in message["text"]
+        ]
+        assert len(wallet_outcomes) == 1
+        assert "User confirmed" in wallet_outcomes[0]["text"]
+        assert "Tax: Unknown" in wallet_outcomes[0]["text"]
         assert body.count("SETTLEMENT COMPLETED") == 1
         for receipt_id in (receipt, purchase["id"], duplicate, gst, refund):
             outcome_messages = [
@@ -559,13 +634,13 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
             },
         ).json()
         assert compound["action"] == "compound"
-        assert "INR 1725.00" in compound["answer"]
+        assert "INR 1775.00" in compound["answer"]
         assert "Birch Collective had the highest verified purchase spending" in compound["answer"]
         assert "incoming payment record" in compound["answer"] and "Could not answer" in compound["answer"]
         assert {receipt, purchase["id"], gst, refund, incoming} <= {
             cite["id"] for cite in compound["citations"]
         }
-        assert client.get(f"{path}/analytics", headers=auth).json()["totals"]["verified"] == "1725.00"
+        assert client.get(f"{path}/analytics", headers=auth).json()["totals"]["verified"] == "1775.00"
 
         for index, cmd in enumerate(
             ("/help", "/groups", "/balances", "/notifications", "/summary", "/pending"), 20

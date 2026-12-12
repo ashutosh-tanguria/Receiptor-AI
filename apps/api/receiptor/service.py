@@ -183,6 +183,37 @@ class Service:
         if self.settings.telegram_enabled:
             enqueue_notification(self.db, session, workspace_id, event_id, channel, message, **target)
 
+    def notify_review_transition(self, session, workspace, receipt, previous):
+        session.flush()
+        snapshot = make_snapshot(session, workspace)
+        row = next(row for row in snapshot["rows"] if row["id"] == receipt.id)
+        if previous["inclusion"] != "verified" and row["inclusion"] == "verified":
+            self._notify_review_verified(session, receipt, row, snapshot, previous["inclusion"])
+        elif row["inclusion"] == "fx_pending" and row["financial_ready"]:
+            receipt.result = {**receipt.result, "reviewed_fx_pending": True}
+
+    def _notify_review_verified(self, session, receipt, row, snapshot, previous):
+        review = receipt.result.get("metadata", {}).get("payment_review", {})
+        details = receipt_details(row, category=row["category"], reporting_currency=snapshot["currency"])
+        method = review.get("method") or source_payment_method(receipt.evidence)
+        if method:
+            details += f"\nPayment method: {method}"
+        tax = receipt.result.get("tax_summary", {}).get("effective")
+        details += f"\nTax: {money_text(row['currency'], tax) if tax is not None else 'Unknown'}"
+        details += (
+            f"\nVerification: User confirmed\nPrevious status: {previous.replace('_', ' ').title()}"
+            f"\nCurrent status: Verified\n\nTotal verified spending: "
+            f"{money_text(snapshot['currency'], snapshot['totals']['verified'])}"
+        )
+        self.notify(
+            session,
+            receipt.workspace_id,
+            f"verified:{receipt.id}:{receipt.revision}:reviewed",
+            "financial",
+            outcome("REFUND RECEIVED" if row["document_kind"] == "refund" else "EXPENSE VERIFIED", details),
+            receipt_id=receipt.id,
+        )
+
     def _notify_processing(self, session, workspace, receipt, document, job):
         session.flush()
         snapshot = make_snapshot(session, workspace)
@@ -193,7 +224,7 @@ class Service:
         kind = row["document_kind"]
         records = extract_document(receipt, document, kind) if kind in ("payment", "history") else []
 
-        if any(candidate["reason"] == "exact" for candidate in row["duplicates"]):
+        if any(candidate["reason"] in ("exact", "payment_reference") for candidate in row["duplicates"]):
             title, channel = "DUPLICATE RECEIPT EXCLUDED", "financial"
             details = receipt_details(row) + "\n\nThis copy was excluded from verified spending."
         elif (
@@ -537,7 +568,8 @@ class Service:
             legacy = Receipt.result["flags"].as_string().contains("MISSING_CATEGORY") & (
                 Receipt.result["legacy_category_checked"].as_boolean().is_not(True)
             )
-            candidates = pending | legacy
+            reviewed = Receipt.result["reviewed_fx_pending"].as_boolean().is_(True)
+            candidates = pending | legacy | reviewed
             workspace_ids = session.scalars(select(Receipt.workspace_id).where(candidates).distinct()).all()
             for workspace_id in workspace_ids:
                 workspace = session.scalar(
@@ -561,12 +593,23 @@ class Service:
                         and field.get("evidence_ref")
                         for key in CORE
                     )
-                    accepted = row["financial_ready"] and source_backed
+                    was_pending = result.get("awaiting_automatic_fx")
+                    accepted = row["financial_ready"] and source_backed and not result.get("human_reviewed")
                     result["awaiting_automatic_fx"] = bool(accepted and not row["fx"])
+                    if result.get("reviewed_fx_pending") and row["inclusion"] != "fx_pending":
+                        result["reviewed_fx_pending"] = False
+                        if row["inclusion"] == "verified":
+                            self._notify_review_verified(session, receipt, row, snapshot, "fx_pending")
                     if result != receipt.result:
                         receipt.result = result
                     if accepted and row["fx"]:
-                        self.record_automatic_receipt(session, receipt, row)
+                        self.record_automatic_receipt(
+                            session,
+                            receipt,
+                            row,
+                            snapshot=snapshot if was_pending and row["inclusion"] == "verified" else None,
+                            event_id=f"verified:{receipt.id}:{receipt.revision}:fx",
+                        )
 
     def run(self):
         next_cleanup = next_fx = 0.0

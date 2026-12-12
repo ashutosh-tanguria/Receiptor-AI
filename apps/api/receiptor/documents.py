@@ -251,6 +251,36 @@ def rupee_glyph(mask) -> bool:
     return scores.get("₹", 0) >= max(0.79, other + 0.12)
 
 
+def wallet_page_lines(settings, page, lines):
+    if min(page.width, page.height) > 600 or source_payment_kind(lines) != "payment":
+        return lines
+    with Image.open(io.BytesIO(page.image)) as image:
+        grayscale = ImageOps.grayscale(image)
+        if grayscale.getextrema()[0] == grayscale.getextrema()[1]:
+            return lines
+        gray = ImageOps.autocontrast(grayscale)
+        if gray.resize((1, 1)).getpixel((0, 0)) > 112:
+            return lines
+        enlarged = ImageOps.invert(gray).resize((page.width * 2, page.height * 2), Image.Resampling.LANCZOS)
+    output = io.BytesIO()
+    enlarged.save(output, "PNG")
+    expanded_page = Page(page.index, output.getvalue(), enlarged.width, enlarged.height, "")
+    sparse = ocr(settings, expanded_page, psm="11", languages="eng", timeout=4)
+    for line in sparse:
+        line["box"] = [coordinate // 2 for coordinate in line["box"]]
+    if source_payment_kind(sparse) != "payment":
+        return lines
+
+    # Keep the sparse layout when it locates a high-confidence transaction reference missed by block OCR.
+    def has_reference(page_lines):
+        return any(
+            line["score"] >= 65 and re.match(r"^utr\s*:?\s*\d{8,}\b", simplify(line["text"]))
+            for line in page_lines
+        )
+
+    return sparse if has_reference(sparse) and not has_reference(lines) else lines
+
+
 def reread_wallet_currency(settings: Settings, page: Page, lines: list[dict], budget: int) -> int:
     if not budget or (
         source_payment_kind(lines) != "payment"
@@ -264,7 +294,7 @@ def reread_wallet_currency(settings: Settings, page: Page, lines: list[dict], bu
         line
         for line in lines
         if line["kind"] == "ocr"
-        and re.fullmatch(r"[^a-z0-9]{0,5}[0-9][0-9\s.,:;]{0,22}", simplify(line["text"]))
+        and re.fullmatch(r"[^a-z0-9]{0,5}[0-9][0-9\s.,:;]{0,12}", simplify(line["text"]))
         and not payment_money_line(line["text"].strip())
     ][:budget]
     if not candidates:
@@ -275,7 +305,10 @@ def reread_wallet_currency(settings: Settings, page: Page, lines: list[dict], bu
             x, y, width, height = line["box"]
             left, top = max(0, x - height), max(0, y - 3)
             region = gray.crop((left, top, min(gray.width, x + width + 4), min(gray.height, y + height + 3)))
-            ink = ImageOps.invert(ImageOps.autocontrast(region)).point(lambda v: 255 if v > 128 else 0)
+            region = ImageOps.autocontrast(region)
+            if region.resize((1, 1)).getpixel((0, 0)) < 128:
+                region = ImageOps.invert(region)
+            ink = ImageOps.invert(region).point(lambda v: 255 if v > 128 else 0)
             box = ink.getbbox()
             if not box:
                 continue
@@ -291,7 +324,10 @@ def reread_wallet_currency(settings: Settings, page: Page, lines: list[dict], bu
             if end == box[2] or not rupee_glyph(ink.crop((start, 0, end, ink.height))):
                 continue
             # Read only the adjacent digits after identifying the visible glyph.
-            digits = ImageOps.expand(region.crop((end, 0, region.width, region.height)), border=6, fill=255)
+            digits = region.crop((end, 0, region.width, region.height))
+            if digits.height < 26:
+                digits = digits.resize((digits.width * 2, digits.height * 2), Image.Resampling.LANCZOS)
+            digits = ImageOps.expand(digits, border=6, fill=255)
             readings = []
             for variant in (
                 digits,
@@ -326,7 +362,7 @@ def evidence(settings: Settings, pages: list[Page]) -> list[dict]:
     remaining = 2
     wallet_remaining = 2
     for page in pages:
-        page_lines = ocr(settings, page)
+        page_lines = wallet_page_lines(settings, page, ocr(settings, page))
         remaining -= reread_french_tax(settings, page, page_lines, remaining)
         wallet_remaining -= reread_wallet_currency(settings, page, page_lines, wallet_remaining)
         lines.extend(page_lines)
