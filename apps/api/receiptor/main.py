@@ -11,7 +11,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from starlette.datastructures import UploadFile
 from starlette.requests import ClientDisconnect
 
@@ -25,6 +25,8 @@ from .db import (
     Document,
     FXAttempt,
     Job,
+    PaymentDecision,
+    PaymentImport,
     Preview,
     Receipt,
     SourceBlob,
@@ -33,11 +35,12 @@ from .db import (
     digest,
     new_token,
 )
-from .documents import ocr_installed
+from .documents import clean_filename, ocr_installed
 from .evidence import field_status
 from .finance import finance, financial_view
 from .fx import RETRY_DELAYS, fx_key
 from .ledger import duplicate_candidates, make_snapshot, needed_rate, render_csv, rows_for
+from .payments import CSVInput, ReconcileInput, csv_payment_rows, public_reconciliation, visible_record
 from .providers import ProviderPool
 from .reports import render_pdf
 from .schema import (
@@ -49,6 +52,7 @@ from .schema import (
     WorkspaceInput,
     WorkspaceUpdate,
     normalize,
+    number,
 )
 from .service import Service, configured_demo_files, make_preview
 from .storage import PrivateStorage, StorageUnavailable
@@ -344,6 +348,99 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 "retry_available": job.state == "retryable",
                 "error": job.error,
             }
+
+    @api.get("/api/workspaces/{workspace_id}/reconciliation")
+    def get_reconciliation(workspace_id: str, authorization: Auth = None):
+        with db.session() as session:
+            workspace = owner(session, authorization, workspace_id)
+            return public_reconciliation(
+                make_snapshot(session, workspace, include_reconciliation=True)["reconciliation"]
+            )
+
+    @api.post("/api/workspaces/{workspace_id}/payments/import")
+    def import_payments(workspace_id: str, body: CSVInput, authorization: Auth = None):
+        with db.session(write=not body.preview) as session:
+            workspace = owner(session, authorization, workspace_id, write=not body.preview)
+            if workspace.demo:
+                error(403, "demo_read_only_uploads", "Open a standard workspace to import transactions")
+            fingerprint = digest(body.content.lstrip("\ufeff"))
+            existing = session.scalar(
+                select(PaymentImport).where(
+                    PaymentImport.workspace_id == workspace.id, PaymentImport.sha256 == fingerprint
+                )
+            )
+            try:
+                headers, mapping, records = csv_payment_rows(body, fingerprint[:24])
+            except ValueError as exc:
+                error(422, "invalid_csv", str(exc))
+            if not body.preview and not existing:
+                count = session.scalar(
+                    select(func.count())
+                    .select_from(PaymentImport)
+                    .where(PaymentImport.workspace_id == workspace.id)
+                )
+                if count >= 30:
+                    error(409, "import_limit", "This workspace has reached its transaction import limit")
+                filename = clean_filename(body.filename)
+                for record in records:
+                    record["filename"] = filename
+                session.add(
+                    PaymentImport(
+                        workspace_id=workspace.id, filename=filename, sha256=fingerprint, rows=records
+                    )
+                )
+            return {
+                "columns": headers,
+                "mapping": mapping,
+                "rows": [
+                    visible_record(record)
+                    for record in (existing.rows if not body.preview and existing else records)
+                ],
+                "duplicate": existing is not None,
+                "committed": not body.preview,
+            }
+
+    @api.post("/api/workspaces/{workspace_id}/reconciliation")
+    def decide_payment(workspace_id: str, body: ReconcileInput, authorization: Auth = None):
+        with db.session(write=True) as session:
+            workspace = owner(session, authorization, workspace_id, write=True)
+            view = make_snapshot(session, workspace, include_reconciliation=True)["reconciliation"]
+            if body.revision != view["revision"]:
+                error(409, "revision_conflict", "Reconciliation changed. Refresh before saving.")
+            payment = next((item for item in view["payments"] if item["id"] == body.payment_id), None)
+            expense = next((item for item in view["expenses"] if item["id"] == body.receipt_id), None)
+            if not payment:
+                error(404, "not_found", "Payment source was not found in this workspace")
+            if body.action == "unlink":
+                if payment["linked_receipt_id"] != body.receipt_id:
+                    error(404, "not_found", "This payment is not linked to that receipt")
+            elif not expense:
+                error(404, "not_found", "Verified expense was not found in this workspace")
+            elif body.action == "link":
+                if (
+                    payment["state"] != "unmatched"
+                    or payment["currency"] != expense["currency"]
+                    or number(payment["amount"]) > number(expense["due"])
+                ):
+                    error(
+                        409,
+                        "payment_conflict",
+                        "Select an unlinked completed debit within the expense balance and currency",
+                    )
+            elif not any(
+                item["receipt_id"] == expense["id"] and item["rejected"] == (body.action == "restore")
+                for item in payment["suggestions"]
+            ):
+                error(409, "suggestion_conflict", "This suggestion changed. Refresh before saving.")
+            event = PaymentDecision(
+                workspace_id=workspace.id,
+                revision=body.revision + 1,
+                payment_key=payment["key"],
+                action=body.action,
+                data={"receipt_id": body.receipt_id, "signature": expense["signature"] if expense else None},
+            )
+            session.add(event)
+            return {"revision": event.revision}
 
     @api.get("/api/workspaces/{workspace_id}/receipts")
     @api.get("/api/workspaces/{workspace_id}/analytics")

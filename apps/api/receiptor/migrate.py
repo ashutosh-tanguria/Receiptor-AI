@@ -3,8 +3,23 @@ from sqlalchemy import text
 from .config import Settings
 
 
+def secure_tables(connection, tables):
+    if connection.dialect.name != "postgresql":
+        return
+    roles = connection.execute(
+        text(
+            "SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated', 'service_role') "
+            "AND rolname <> current_user"
+        )
+    ).scalars()
+    grantees = ", ".join(["PUBLIC", *(f'"{role}"' for role in roles)])
+    for table in tables:
+        connection.exec_driver_sql(f'ALTER TABLE "{table.name}" ENABLE ROW LEVEL SECURITY')
+        connection.exec_driver_sql(f'REVOKE ALL ON TABLE "{table.name}" FROM {grantees}')
+
+
 def apply(engine):
-    from .db import Base, FXAttempt
+    from .db import Base, FXAttempt, PaymentDecision, PaymentImport
 
     with engine.begin() as connection:
         if engine.dialect.name == "postgresql":
@@ -48,6 +63,13 @@ def apply(engine):
                 for name in names:
                     connection.exec_driver_sql(f'REVOKE ALL ON TABLE "{name}" FROM {grantees}')
             connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (3)"))
+
+        if 4 not in versions:
+            tables = [PaymentImport.__table__, PaymentDecision.__table__]
+            Base.metadata.create_all(connection, tables=tables, checkfirst=True)
+            secure_tables(connection, tables)
+            connection.execute(text("INSERT INTO receiptor_schema_versions (version) VALUES (4)"))
+
 
 
 if __name__ == "__main__":

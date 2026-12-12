@@ -4,7 +4,7 @@ import { ArrowDownToLine, Camera, ArrowRight, ArrowUpRight, ChartNoAxesColumn, C
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import { categories, currencyText, processingMessage, stages, statusLabels, type Inclusion, type Point, type Proof, type Row, type Snapshot, type UploadResult } from "./domain";
 import { Dialog, Empty, Notice, Spinner, Status } from "./ui";
-import { DashboardMetrics, TrendChart } from "./analytics";
+import { CategoryChart, DashboardMetrics, TrendChart } from "./analytics";
 
 export function UploadBox({upload, demo, busy}: {upload: (files: File[]) => void; demo: boolean; busy: boolean}) {
   const input = useRef<HTMLInputElement>(null);
@@ -113,8 +113,8 @@ function DemoGuide({rows, open}: {rows: Row[]; open: (id: string) => void}) {
   </section>;
 }
 
-export function Overview({snapshot, proof, drill, open, goInbox, goInsights, demo}: {
-  snapshot: Snapshot; proof: (id: Inclusion) => void; drill: (point: Point, context: string) => void; open: (id: string) => void; goInbox: () => void; goInsights: () => void;
+export function Overview({snapshot, proof, drill, open, goInbox, goInsights, goReconcile, demo}: {
+  snapshot: Snapshot; proof: (id: Inclusion) => void; drill: (point: Point, context: string) => void; open: (id: string) => void; goInbox: () => void; goInsights: () => void; goReconcile: () => void;
   demo: boolean;
 }) {
   const active = snapshot.rows.filter(row => !["outside_period", "excluded", "processing"].includes(row.inclusion) &&
@@ -123,33 +123,30 @@ export function Overview({snapshot, proof, drill, open, goInbox, goInsights, dem
   const calls = snapshot.usage;
   const timedCalls = calls.flatMap(call => call.ms == null ? [] : [call.ms]);
   return <div className="stack">
-    <DashboardMetrics snapshot={snapshot} proof={proof} drill={drill} goInbox={goInbox}/>
-    {demo && <DemoGuide rows={snapshot.rows} open={open}/>}
-    <div className="compact-grid">
-      <section className="panel"><div className="panel-head"><div><h2>Review activity</h2><p>Receipts with open items</p></div><FileSearch size={18}/></div>
-        {active.length ? <div className="activity-list">{active.slice(-5).reverse().map(row => <button className="activity" key={row.id} onClick={() => open(row.id)}>
+    <div className="overview-top">
+      <DashboardMetrics snapshot={snapshot} proof={proof} drill={drill} goInbox={goInbox}/>
+      <section className="panel"><div className="panel-head"><div><h2>Action centre</h2><p>{active.length ? `${active.length} open review items` : "Receipt review"}</p></div><FileSearch size={18}/></div>
+        {active.length ? <div className="activity-list">{active.slice(-3).reverse().map(row => <button className="activity" key={row.id} onClick={() => open(row.id)}>
           <div><strong>{row.merchant || row.filename}</strong><small>{row.duplicates.length ? row.filename : row.date ?? row.filename}</small></div>{row.inclusion === "verified" ? <span className="status status-warn">Tax review</span> : <Status row={row}/>}<ChevronRight size={15}/></button>)}</div> :
           <Empty title={snapshot.rows.length ? "Review is up to date" : "No receipts to review"} message={snapshot.rows.length ? "No in-period receipts are waiting for review." : "Upload source documents to see review items."}/>}
         <div className="panel-foot"><button className="text-button" onClick={goInbox}>Open inbox <ArrowRight size={15}/></button></div>
       </section>
+    </div>
+    {demo && <DemoGuide rows={snapshot.rows} open={open}/>}
+    <div className="analytics-overview"><TrendChart snapshot={snapshot} drill={drill}/><CategoryChart snapshot={snapshot} drill={drill}/></div>
+    <div className="compact-grid">
       <section className="panel"><div className="panel-head"><div><h2>Recent transactions</h2><p>Latest verified source dates</p></div><ReceiptText size={18}/></div>
         {recent.length ? <div className="activity-list">{recent.map(row => <button key={row.id} className="activity" onClick={() => open(row.id)}>
           <div><strong>{row.merchant || row.filename}</strong><small>{row.date}</small></div><strong className="tabular">{currencyText(row.converted, snapshot.currency)}</strong><ChevronRight size={15}/>
         </button>)}</div> : <Empty title="No verified transactions yet" message="Review a source document to see it here."/>}
         <div className="panel-foot"><button className="text-button" onClick={() => proof("verified")}>View spending proof <ArrowRight size={15}/></button></div>
       </section>
+      <section className="panel"><div className="panel-head"><div><h2>At a glance</h2><p>Processing and purchase metrics</p></div></div>
+        <DashboardMetrics snapshot={snapshot} proof={proof} drill={drill} goInbox={goInbox} more/>
+      </section>
     </div>
-    <div className="analytics-overview"><TrendChart snapshot={snapshot} drill={drill}/>
-      <section className="panel"><div className="panel-head"><div><h2>Top categories</h2><p>Verified purchases</p></div></div>
-        {snapshot.dashboard.categories.length ? <div className="kv">{snapshot.dashboard.categories.slice(0, 5).map(point =>
-          <button key={point.label} onClick={() => drill(point, "Category purchases")}><span className="category">{point.label}</span><strong>{currencyText(point.amount, snapshot.currency)}</strong></button>)}</div> :
-          <Empty title="No category totals yet" message="Verified purchases appear here."/>}
-      </section></div>
-    <div className="dashboard-links"><span>Verified refunds <strong>{currencyText(snapshot.totals.refunds, snapshot.currency)}</strong></span>
+    <div className="dashboard-links"><button className="text-button" onClick={goReconcile}>Payments · {snapshot.reconciliation_summary?.reconciled ?? 0} reconciled · {snapshot.reconciliation_summary?.unmatched ?? 0} unmatched <ArrowRight size={14}/></button><span>Verified refunds <strong>{currencyText(snapshot.totals.refunds, snapshot.currency)}</strong></span>
       <button className="text-button" onClick={goInsights}>Explore insights <ArrowRight size={15}/></button></div>
-    <details className="panel overview-extra"><summary>Additional spending metrics</summary>
-      <DashboardMetrics snapshot={snapshot} proof={proof} drill={drill} goInbox={goInbox} more/>
-    </details>
     <section className="panel"><div className="panel-head"><div><h2>Trust Meter</h2><p>Recorded calls in this workspace</p></div><ChartNoAxesColumn size={18}/></div>
       <div className="kv">{snapshot.call_budget?.enabled && <>
         <p>Daily workspace AI calls <strong>{snapshot.call_budget.used} / {snapshot.call_budget.cap}</strong></p>

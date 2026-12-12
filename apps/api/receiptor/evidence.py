@@ -37,6 +37,7 @@ ITEM = re.compile(r"^(.{1,100}?)\s*[x×]\s*([\d.,]+)\s*@\s*([\d.,]+)\s*=\s*([\d.
 PAYMENT_HEADING = re.compile(r"^payment (?:confirmation|successful|succeeded|failed|pending|declined)\b")
 HISTORY_HEADING = re.compile(r"^(?:payment|transaction) history\b")
 HISTORY_ROW = re.compile(r"\b(?:debit|credit)[^a-z]{1,6}(?:success(?:ful)?|failed|pending)\b")
+ORDER_HEADING = re.compile(r"^order (?:confirmation|placed|cancelled|canceled|confirmed)\b")
 
 
 def simplify(value: str) -> str:
@@ -176,7 +177,16 @@ def source_payment_kind(lines: list[dict]) -> str | None:
         or sum(bool(HISTORY_ROW.search(line) and AMOUNT.search(line)) for line in text) >= 2
     ):
         return "history"
-    if any(PAYMENT_HEADING.match(line) for line in text):
+    if any(ORDER_HEADING.match(line) for line in text):
+        return "order_confirmation"
+    payment_heading = any(PAYMENT_HEADING.fullmatch(line) or line == "payment confirmation" for line in text)
+    reference = any(re.match(r"^(?:upi transaction id|utr|transaction id)\b", line) for line in text)
+    transfer = any(
+        re.match(r"^(?:paid to|received from|sent to|payment (?:successful|failed|pending))\b", line)
+        for line in text
+    )
+    invoice = any(re.match(r"^(?:tax invoice|invoice (?:no|number)|gstin|subtotal)\b", line) for line in text)
+    if not invoice and (payment_heading or reference and transfer):
         return "payment"
     return None
 
@@ -460,7 +470,14 @@ def local_extract(lines: list[dict]) -> Extraction:
         re.search(r"^refund\s+total|^credit\s+note", simplify(line["text"])) and good_line(line)
         for line in lines
     )
-    kind = source_payment_kind(lines) or ("refund" if refund else "receipt" if claims else "unknown")
+    invoice = any(
+        re.match(r"^(?:tax invoice|invoice (?:no|number))\b", simplify(line["text"]))
+        for line in lines
+        if good_line(line)
+    )
+    kind = source_payment_kind(lines) or (
+        "refund" if refund else "invoice" if invoice else "receipt" if claims else "unknown"
+    )
     tax_lines = " ".join(simplify(line["text"]) for _, line in candidates.get("tax", []))
     components = [
         entry

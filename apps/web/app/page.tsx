@@ -1,21 +1,23 @@
 "use client";
 
 import {
-  ArrowDownToLine, ArrowRight, ArrowUpRight, CalendarDays, ChartNoAxesColumn, ChartPie, ChevronDown, CircleHelp, FileSearch, FolderOpen, Inbox as InboxIcon,
+  ArrowDownToLine, ArrowRight, ArrowUpRight, CalendarDays, ChartNoAxesColumn, ChartPie, ChevronDown, CircleHelp, FileSearch, FolderOpen, GitCompareArrows, Inbox as InboxIcon,
   LayoutList, Menu, MessageSquareText, Plus, RefreshCw, Settings as SettingsIcon, ShieldCheck, Trash2, Upload, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { ApiError, currencies, download, json, type Answer, type Inclusion, type Point, type Proof, type Ready, type Receipt, type Snapshot, type TaxEdit, type UploadResult, type Workspace } from "./domain";
 import { Insights, ReceiptDrill } from "./analytics";
 import { Inbox, Ledger, Overview, ProofDrawer, QueryForm, Reports } from "./ledger-ui";
+import { Reconciliation } from "./reconciliation";
 import { Studio } from "./studio";
-import { Brand, Dialog, Landing, Notice, Spinner } from "./ui";
+import { ReceiptIllustration, Brand, Dialog, Landing, Notice, Spinner } from "./ui";
 
 const SESSION = "receiptor-workspace-v1";
 const sections = [
   {id: "overview", label: "Overview", icon: ChartPie, description: "Verified spending and receipts that need attention."},
   {id: "inbox", label: "Inbox", icon: InboxIcon, description: "Upload originals and track each document through processing."},
   {id: "studio", label: "Verification Studio", icon: FileSearch, description: "Compare extracted fields with their source and resolve open items."},
+  {id: "reconciliation", label: "Reconciliation", icon: GitCompareArrows, description: "Match payment confirmations and bank rows to the expenses they support."},
   {id: "ledger", label: "Expense ledger", icon: LayoutList, description: "Review original claims and amounts in your reporting currency."},
   {id: "insights", label: "Insights", icon: ChartNoAxesColumn, description: "Explore merchants, tax coverage, monthly spending and currencies."},
   {id: "assistant", label: "Assistant", icon: MessageSquareText, description: "Ask about spending and follow the answer back to receipts."},
@@ -139,6 +141,7 @@ function App() {
   const [modal, setModal] = useState<"settings" | "delete" | "new" | null>(null);
   const [menu, setMenu] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [focusEvidence, setFocusEvidence] = useState<string>();
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState("");
   const [category, setCategory] = useState("");
@@ -349,7 +352,7 @@ function App() {
   if (!work) return <Landing onStart={demo => void start(demo)} waiting={loading} error={notice}/>;
   const mode = work.demo ? "Synthetic demo · OCR" : backend?.ai_configured ? "AI routes configured" : backend ? "Local OCR" : "Connecting";
   const pending = snapshot?.counts.processing ?? 0;
-  const open = (id: string) => void loadReceipt(id);
+  const open = (id: string, evidence?: string) => {setFocusEvidence(evidence); void loadReceipt(id);};
   const drill = (point: Point, context: string) => {
     if (snapshot && point.receipt_ids.length) setDrilldown({point, context, fingerprint: snapshot.fingerprint});
   };
@@ -376,7 +379,7 @@ function App() {
           <button className="icon-button" aria-label="Refresh workspace" onClick={refreshPage}><RefreshCw size={17}/></button></div>
       </header>
       <div className="app-content">
-        <div className="page-head"><div><h1>{section === "overview" ? "Spending overview" : current.label}</h1><p>{current.description}</p></div>
+        <div className={section === "overview" ? "page-head overview-welcome" : "page-head"}>{section === "overview" && <ReceiptIllustration/>}<div><h1>{section === "overview" ? "Spending overview" : current.label}</h1><p>{current.description}</p></div>
           {section === "overview" && (work.demo ? <button className="button secondary" onClick={() => go("inbox")}>View inbox <ArrowRight size={16}/></button> :
             <button className="button primary" onClick={() => go("inbox")}><Upload size={16}/> Upload receipts</button>)}</div>
         {["overview", "ledger", "insights", "reports", "assistant"].includes(section) &&
@@ -385,12 +388,13 @@ function App() {
         {success && <Notice tone="success">{success}</Notice>}
         {pending > 0 && <div className="live-strip"><Spinner label={`${pending} ${pending === 1 ? "receipt" : "receipts"} processing`}/></div>}
         {!snapshot ? <Spinner label="Connecting to the receipt service…"/> :
-          section === "overview" ? <Overview snapshot={snapshot} demo={work.demo} proof={id => void showProof(id)} drill={drill} open={open} goInbox={() => go("inbox")} goInsights={() => go("insights")}/> :
+          section === "overview" ? <Overview snapshot={snapshot} demo={work.demo} proof={id => void showProof(id)} drill={drill} open={open} goInbox={() => go("inbox")} goInsights={() => go("insights")} goReconcile={() => go("reconciliation")}/> :
           section === "inbox" ? <Inbox rows={snapshot.rows} upload={files => void upload(files)} busy={busy} demo={work.demo} outcomes={outcomes} open={open}/> :
-          section === "studio" ? <Studio receipt={receipt} rows={snapshot.rows} loading={receiptLoading} error={receiptError} token={work.token}
+          section === "studio" ? <Studio focusEvidence={focusEvidence} receipt={receipt} rows={snapshot.rows} loading={receiptLoading} error={receiptError} token={work.token}
             open={open} save={saveReceipt} retry={retry}
             retryFx={id => void mutate(() => json(`/api/receipts/${id}/retry-fx`, work.token, {method:"POST"}), "Historical FX retry scheduled.")}
             decide={decide} busy={busy}/> :
+          section === "reconciliation" ? <Reconciliation key={work.id} workspace={work} fingerprint={`${snapshot.fingerprint}:${snapshot.reconciliation_summary?.unmatched}:${snapshot.reconciliation_summary?.held}`} open={open} updated={() => void refresh(work)}/> :
           section === "ledger" ? <Ledger snapshot={snapshot} open={open} category={category} setCategory={setCategory} goUpload={() => go("inbox")}/> :
           section === "insights" ? <Insights snapshot={snapshot} drill={drill}/> :
           section === "assistant" ? <Conversation history={history} busy={busy} send={send} open={open}/> :

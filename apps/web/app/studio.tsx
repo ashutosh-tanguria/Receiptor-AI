@@ -6,6 +6,7 @@ import { api, categories, currencyText, download, fieldLabels, formatFlag, proce
 import { Empty, Notice, Spinner, Status } from "./ui";
 
 type Props = {
+  focusEvidence?: string;
   receipt: Receipt | null; rows: Row[]; loading: boolean; error: string; token: string;
   open: (id: string) => void; save: (receipt: Receipt, changes: Record<string,string|null>, confirmations: string[], taxComponents: Record<string, TaxEdit>) => Promise<boolean>;
   retry: (id: string) => void; retryFx: (id: string) => void; decide: (receipt: Receipt, candidate: string, action: string) => void; busy: boolean;
@@ -49,7 +50,7 @@ function DocumentPane({receipt, token, selected, page, setPage}: {
   }, [key, receipt.id, page, token]);
   const field = receipt.fields[selected];
   const part = receipt.result.tax_summary?.components.find(item => item.id === selected);
-  const evidenceRef = field?.evidence_ref ?? part?.evidence_ref ?? part?.original_evidence_ref;
+  const evidenceRef = field?.evidence_ref ?? part?.evidence_ref ?? part?.original_evidence_ref ?? selected;
   const hit = receipt.evidence.find(item => item.id === evidenceRef && item.page === page);
   const shown = source?.key === key ? source : null;
   const dimension = shown?.width && shown?.height ? [shown.width, shown.height] : null;
@@ -223,11 +224,12 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
   </section>;
 }
 
-export function Studio({receipt, rows, loading, error, token, open, save, retry, retryFx, decide, busy}: Props) {
+export function Studio({receipt, rows, loading, error, token, open, save, retry, retryFx, decide, busy, focusEvidence}: Props) {
   const [selection, setSelection] = useState<{id:string; field:string; page:number} | null>(null);
-  const defaultPage = receipt?.fields.total?.evidence_ref ? receipt.fields.total.page ?? 1 : 1;
+  const focus = receipt?.evidence.find(item => item.id === focusEvidence);
+  const defaultPage = focus?.page ?? ( receipt?.fields.total?.evidence_ref ? receipt.fields.total.page ?? 1 : 1);
   const page = selection?.id === receipt?.id ? selection?.page ?? defaultPage : defaultPage;
-  const initial = receipt?.fields.total?.evidence_ref ? "total" : "";
+  const initial = focus?.id ?? (receipt?.fields.total?.evidence_ref ? "total" : "");
   const selected = selection?.id === receipt?.id ? selection?.field ?? initial : initial;
   const [reviewOnly, setReviewOnly] = useState(false);
   const activeRows = useMemo(() => [...rows].reverse().filter(row => !reviewOnly ||

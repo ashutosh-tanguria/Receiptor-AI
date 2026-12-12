@@ -165,6 +165,29 @@ class Usage(Base):
     created: Mapped[str] = mapped_column(String(32), default=timestamp)
 
 
+class PaymentImport(Base):
+    __tablename__ = "receiptor_payment_imports"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey(Workspace.id, ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(160))
+    sha256: Mapped[str] = mapped_column(String(64))
+    rows: Mapped[list] = mapped_column(DATA)
+    created: Mapped[str] = mapped_column(String(32), default=timestamp)
+    __table_args__ = (Index("receiptor_payment_import_hash", "workspace_id", "sha256", unique=True),)
+
+
+class PaymentDecision(Base):
+    __tablename__ = "receiptor_payment_decisions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey(Workspace.id, ondelete="CASCADE"), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(12))
+    payment_key: Mapped[str] = mapped_column(String(255))
+    data: Mapped[dict] = mapped_column(DATA)
+    created: Mapped[str] = mapped_column(String(32), default=timestamp)
+    __table_args__ = (Index("receiptor_payment_decision_rev", "workspace_id", "revision", unique=True),)
+
+
 class Database:
     def __init__(self, settings: Settings):
         try:

@@ -115,7 +115,11 @@ def test_genuine_twins_remain_separate_and_csv_text_is_safe():
     def rec(id_value, invoice, sha):
         return (
             SimpleNamespace(
-                id=id_value, fields=dict(CORE_FIELDS, invoice_number=field(invoice)), decisions={}
+                id=id_value,
+                fields=dict(CORE_FIELDS, invoice_number=field(invoice)),
+                decisions={},
+                evidence=[],
+                result={},
             ),
             SimpleNamespace(sha256=sha, name=id_value),
             None,

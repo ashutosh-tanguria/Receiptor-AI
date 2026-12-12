@@ -488,3 +488,134 @@ def test_tax_correction_refunds_filters_and_reporting_share_snapshot(harness, mo
     pending = client.get(api + "/analytics", headers=access).json()
     assert pending["counts"]["fx_pending"] == 1 and pending["totals"]["verified"] == "0.00"
     assert pending["dashboard"]["tax"]["known"] is None
+
+
+def test_reconciliation_groups_same_transfer_and_never_counts_it_again(harness):
+    client, service = harness
+    workspace, auth = new(client)
+    other, other_auth = new(client)
+    path = f"/api/workspaces/{workspace}"
+    names = ("clean_gst.png", "payment_success.png", "payment_history.png")
+    batch = upload(
+        client, workspace, auth, *((name, (FIXTURES / name).read_bytes(), "image/png") for name in names)
+    )
+    assert batch.status_code == 202
+    invoice_id, confirmation_id, history_id = [item["receipt_id"] for item in batch.json()["files"]]
+    for _ in names:
+        process_next(service)
+    payload = {"filename": "statement.csv", "content": (FIXTURES / "transactions.csv").read_text()}
+    preview = client.post(f"{path}/payments/import", headers=auth, json=payload)
+    assert preview.status_code == 200
+    assert not preview.json()["committed"]
+    assert {record["status"] for record in preview.json()["rows"]} == {"successful", "pending", "failed"}
+    for duplicate in (False, True):
+        imported = client.post(f"{path}/payments/import", headers=auth, json={**payload, "preview": False})
+        assert imported.status_code == 200
+        assert imported.json()["duplicate"] is duplicate
+    view = client.get(f"{path}/reconciliation", headers=auth).json()
+    debit = next(
+        payment
+        for payment in view["payments"]
+        if payment["status"] == "successful" and payment["direction"] == "outgoing"
+    )
+    assert debit["merchant"] == "Demo Garden Cafe"
+    assert debit["reference"] == "••••0001"
+    assert {source["receipt_id"] for source in debit["sources"]} == {confirmation_id, history_id, None}
+    assert all(source["evidence"]["amount"] for source in debit["sources"] if source["receipt_id"])
+    assert debit["suggestions"][0]["receipt_id"] == invoice_id
+    assert [(row["status"], row["direction"]) for row in view["payments"] if row["state"] == "held"] == [
+        ("failed", "outgoing"),
+        ("successful", "incoming"),
+        ("pending", "outgoing"),
+    ]
+    request = {"revision": 0, "payment_id": debit["id"], "receipt_id": invoice_id, "action": "link"}
+    assert client.get(f"{path}/reconciliation", headers=other_auth).status_code == 404
+    assert (
+        client.post(f"/api/workspaces/{other}/reconciliation", headers=other_auth, json=request).status_code
+        == 404
+    )
+    assert client.post(f"{path}/reconciliation", headers=auth, json=request).status_code == 200
+    assert client.post(f"{path}/reconciliation", headers=auth, json=request).status_code == 409
+    linked = client.get(f"{path}/analytics", headers=auth).json()
+    assert linked["totals"]["verified"] == "850.00"
+    assert linked["reconciliation_summary"]["reconciled"] == 1
+    expense = next(row for row in linked["rows"] if row["id"] == invoice_id)
+    assert (expense["paid"], expense["due"], expense["payment_state"]) == ("850.00", "0.00", "reconciled")
+    csv_report = client.get(f"{path}/export", headers=auth).text
+    assert "reconciled,850.00,0.00" in csv_report
+    assert linked["fingerprint"] in csv_report
+    unlinked = client.post(
+        f"{path}/reconciliation", headers=auth, json={**request, "revision": 1, "action": "unlink"}
+    )
+    assert unlinked.status_code == 200
+    updated = client.get(f"{path}/reconciliation", headers=auth).json()
+    assert updated["expenses"][0]["due"] == "850.00"
+    assert [action["action"] for action in updated["audit"]] == ["unlink", "link"]
+
+
+def test_csv_partial_payments_and_stale_links(harness):
+    client, service = harness
+    workspace, auth = new(client)
+    path = f"/api/workspaces/{workspace}"
+    source = FIXTURES / "clean_gst.png"
+    invoice_id = upload(client, workspace, auth, (source.name, source.read_bytes(), "image/png")).json()[
+        "files"
+    ][0]["receipt_id"]
+    process_next(service)
+    source = (
+        "name,when,withdrawal,deposit,bank_status,ref\n"
+        "Demo Garden Cafe,01/12/2026,200,,completed,ORIGINAL00001\n"
+        "Demo Garden Cafe,01/12/2026,400,,completed,ORIGINAL00002\n"
+        "Demo Garden Cafe,01/12/2026,300,,completed,ORIGINAL00003\n"
+        "Demo Garden Cafe,01/12/2026,300,300,completed,ORIGINAL00004\n"
+        "bad,shape\n"
+    )
+    mapping = {
+        "merchant": "name",
+        "date": "when",
+        "debit": "withdrawal",
+        "credit": "deposit",
+        "status": "bank_status",
+        "reference": "ref",
+    }
+    response = client.post(
+        f"{path}/payments/import",
+        headers=auth,
+        json={
+            "filename": "custom.csv",
+            "content": source,
+            "columns": mapping,
+            "date_order": "day_first",
+            "default_currency": "INR",
+            "preview": False,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["rows"][0]["date"] == "2026-12-01"
+    assert "conflicting_amounts" in response.json()["rows"][3]["issues"]
+    assert "column_count" in response.json()["rows"][4]["issues"]
+    payments = client.get(f"{path}/reconciliation", headers=auth).json()["payments"]
+    for index, payment in enumerate(payments[:3]):
+        linked = client.post(
+            f"{path}/reconciliation",
+            headers=auth,
+            json={
+                "revision": min(index, 2),
+                "payment_id": payment["id"],
+                "receipt_id": invoice_id,
+                "action": "link",
+            },
+        )
+        assert linked.status_code == (200 if index < 2 else 409)
+    view = client.get(f"{path}/reconciliation", headers=auth).json()
+    assert (view["expenses"][0]["paid"], view["expenses"][0]["due"]) == ("600.00", "250.00")
+    assert view["expenses"][0]["payment_state"] == "partial"
+    correction = client.patch(
+        f"/api/receipts/{invoice_id}",
+        headers=auth,
+        json={"revision": 1, "changes": {"merchant": "Revised merchant"}},
+    )
+    assert correction.status_code == 200
+    view = client.get(f"{path}/reconciliation", headers=auth).json()
+    assert [payment["state"] for payment in view["payments"][:2]] == ["stale", "stale"]
+    assert view["expenses"][0]["due"] == "850.00"

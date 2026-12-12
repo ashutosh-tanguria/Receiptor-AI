@@ -29,6 +29,7 @@ export type Snapshot = {
   rows: Row[]; counts: Record<Inclusion, number>; totals: Record<"verified" | "provisional" | "refunds", string>;
   evidence_counts: {evaluated: number; source_backed: number; human_confirmed: number};
   dashboard: DashboardData; usage: Usage[];
+  reconciliation_summary: {reconciled: number; unmatched: number; held: number};
   call_budget: {used: number; cap: number; service_limit_reached: boolean; enabled: boolean};
 };
 export type Field = {

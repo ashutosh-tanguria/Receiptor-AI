@@ -1,11 +1,24 @@
 "use client";
 
-import { ArrowLeftRight, ArrowRight, ArrowUpRight, Check, CircleAlert, FileText, Layers3, LoaderCircle, ScanLine, X } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, ArrowUpRight, Check, CircleAlert, FileDown, FileText, Layers3, LoaderCircle, ScanLine, ShieldCheck, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { statusLabels, type Row } from "./domain";
 
 export function Brand() {
   return <div className="brand"><span className="brand-mark"><ScanLine size={20} strokeWidth={2.15}/></span><span>Receiptor<span className="brand-ai"> AI</span></span></div>;
+}
+
+export function ReceiptIllustration() {
+  return <svg className="overview-illustration" aria-hidden="true" viewBox="0 0 190 116" fill="none">
+    <rect x="14" y="22" width="128" height="80" rx="28" fill="#eaf2ff"/>
+    <circle cx="129" cy="52" r="37" fill="#ddf8ea"/>
+    <path d="M42 23h51v71l-6-4-7 4-6-4-7 4-6-4-7 4-6-4-6 4V23Z" fill="white" stroke="currentColor" strokeWidth="1.5"/>
+    <path d="M53 37h24M53 46h29M53 55h22M53 74h27" stroke="#8eaede" strokeWidth="2.5" strokeLinecap="round"/>
+    <path d="M99 65h15m-4-4 4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+    <rect x="119" y="54" width="43" height="31" rx="6" fill="white" stroke="#67b69c" strokeWidth="1.5"/>
+    <path d="m133 68 5 5 10-10" stroke="#087a51" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+    <path d="M157 17v10m-5-5h10M27 71v8m-4-4h8" stroke="#0768f0" strokeWidth="1.4" strokeLinecap="round"/>
+  </svg>;
 }
 
 export function Spinner({label}: {label: string}) {
@@ -54,7 +67,8 @@ export function Landing({onStart, waiting, error, hydrating = false}: {
 }) {
   const [example, setExample] = useState("Verify");
   return <main className="landing">
-    <div className="landing-nav"><Brand/><button className="button secondary" onClick={() => onStart(false)} disabled={waiting || hydrating}>Open workspace <ArrowUpRight size={15}/></button></div>
+    <div className="landing-nav"><Brand/><nav className="workflow-nav" aria-label="Product"><a href="#workflow">How it works</a><a href="#privacy">Privacy</a>
+      <button className="button secondary" onClick={() => onStart(false)} disabled={waiting || hydrating}>Open workspace <ArrowUpRight size={15}/></button></nav></div>
     <div className="landing-hero">
       <section className="pitch">
         <h1>Spending with<br/><em>the receipts.</em></h1>
@@ -89,6 +103,17 @@ export function Landing({onStart, waiting, error, hydrating = false}: {
         </div>
       </section>
     </div>
+    <section id="workflow" className="landing-workflows"><h2>From receipt to report</h2>
+      <div className="workflow-steps">
+        <article><ScanLine size={25}/><h3>Capture a batch</h3><p>Upload receipt images and PDFs together, or use your phone camera to add a receipt.</p></article>
+        <article><ShieldCheck size={25}/><h3>Review the evidence</h3><p>Inspect the matching source region, correct uncertain values and check the historical exchange rate.</p></article>
+        <article><FileDown size={25}/><h3>Ask and export</h3><p>Follow citations in spending answers and download a PDF or CSV from the same reporting snapshot.</p></article>
+      </div>
+    </section>
+    <section id="privacy" className="landing-final"><h2>Review your first expense</h2>
+      <p>Workspace files and reports require your guest access token. Configured AI providers may process uploaded documents. Use synthetic or permitted samples.</p>
+      <button className="button primary" onClick={() => onStart(true)} disabled={waiting || hydrating}>Open the sample workspace <ArrowRight size={17}/></button>
+    </section>
     <div className="landing-foot">
       <span>JPG, PNG and PDF</span><span>Historical reference rates</span><span>Source-linked PDF and CSV reports</span>
     </div>

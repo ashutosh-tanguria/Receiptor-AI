@@ -9,11 +9,13 @@ from sqlalchemy import select
 
 from .analytics import dashboard_data, reporting_tax
 from .db import Document, FXRow, Job, Receipt, Workspace
+from .evidence import source_payment_kind
 from .finance import financial_view, rounded
 from .fx import convert, fx_key, identity
+from .payments import reconciliation
 from .schema import number
 
-POLICY = "receiptor-3"
+POLICY = "receiptor-4"
 TOTALS = (
     "verified",
     "provisional",
@@ -49,6 +51,13 @@ def key(value: str | None) -> str:
     return re.sub(r"[^\w]", "", value.casefold()) if value else ""
 
 
+HELD = {"payment", "history", "order_confirmation"}
+
+
+def document_kind(row: Receipt) -> str | None:
+    return source_payment_kind(row.evidence) or row.result.get("metadata", {}).get("document_kind")
+
+
 def like(receipt: Receipt, previous: Receipt) -> str | None:
     a = [value(receipt, field) for field in ("merchant", "date", "currency", "total", "invoice_number")]
     b = [value(previous, field) for field in ("merchant", "date", "currency", "total", "invoice_number")]
@@ -80,9 +89,14 @@ def duplicate_candidates(rows) -> dict[str, list[dict]]:
     previous = []
     result = {}
     for receipt, document, _ in rows:
+        held = document_kind(receipt) in HELD
         candidates = []
-        for other, source in previous:
-            reason = "exact" if document.sha256 == source.sha256 else like(receipt, other)
+        for other, source, other_held in previous:
+            reason = (
+                "exact"
+                if document.sha256 == source.sha256
+                else (None if held or other_held else like(receipt, other))
+            )
             if not reason:
                 continue
             signature = duplicate_signature(reason, receipt, other)
@@ -102,7 +116,7 @@ def duplicate_candidates(rows) -> dict[str, list[dict]]:
                 }
             )
         result[receipt.id] = candidates
-        previous.append((receipt, document))
+        previous.append((receipt, document, held))
     return result
 
 
@@ -113,7 +127,7 @@ def needed_rate(receipt: Receipt, workspace: Workspace) -> tuple[str, str, str] 
     return None
 
 
-def make_snapshot(session, workspace: Workspace) -> dict:
+def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False) -> dict:
     rows = rows_for(session, workspace.id)
     duplicates = duplicate_candidates(rows)
     pairs = {receipt.id: pair for receipt, _, _ in rows if (pair := needed_rate(receipt, workspace))}
@@ -137,6 +151,14 @@ def make_snapshot(session, workspace: Workspace) -> dict:
         )
         fields, financial = financial_view(receipt.fields, receipt.result, receipt.evidence)
         flags = financial.get("flags", [])
+        kind = source_payment_kind(receipt.evidence) or financial.get("metadata", {}).get("document_kind")
+        duplicate = any(c["decision"] == "confirm" or c["reason"] == "exact" for c in candidate)
+        financial_ready = (
+            not flags
+            and not duplicate
+            and not any(c["decision"] is None for c in candidate)
+            and (job.state == "done" or receipt.result.get("human_reviewed"))
+        )
         out = bool(
             date_value
             and (
@@ -148,14 +170,11 @@ def make_snapshot(session, workspace: Workspace) -> dict:
         )
         if out:
             status = "outside_period"
-        elif any(c["decision"] == "confirm" or c["reason"] == "exact" for c in candidate):
+        elif duplicate:
             status = "excluded"
         elif job.state in ("queued", "processing"):
             status = "processing"
-        elif (
-            financial.get("metadata", {}).get("document_kind") in ("payment", "history")
-            or "REFUND_DIRECTION_REVIEW" in flags
-        ):
+        elif kind in HELD or "REFUND_DIRECTION_REVIEW" in flags:
             status = "payment_held"
         elif any(c["decision"] is None for c in candidate):
             status = "possible_duplicate"
@@ -185,6 +204,8 @@ def make_snapshot(session, workspace: Workspace) -> dict:
                 "pages": document.pages,
                 "revision": receipt.revision,
                 "merchant": value(receipt, "merchant"),
+                "document_kind": kind,
+                "financial_ready": bool(financial_ready),
                 "date": date_value,
                 "currency": value(receipt, "currency"),
                 "total": total,
@@ -211,7 +232,21 @@ def make_snapshot(session, workspace: Workspace) -> dict:
                 },
             }
         )
+    linked = reconciliation(session, workspace, rows, result, details=include_reconciliation)
+    by_expense = {expense["id"]: expense for expense in linked["expenses"]}
+    for row in result:
+        expense = by_expense.get(row["id"], {})
+        row.update({field: expense.get(field) for field in ("paid", "due", "payment_state")})
     snapshot = snapshot_result(workspace, result, counts, arithmetic_total)
+    snapshot["reconciliation_summary"] = {
+        "reconciled": sum(
+            row["inclusion"] == "verified" and row["payment_state"] == "reconciled" for row in result
+        ),
+        "unmatched": sum(payment["state"] == "unmatched" for payment in linked["payments"]),
+        "held": sum(payment["state"] in ("held", "stale") for payment in linked["payments"]),
+    }
+    if include_reconciliation:
+        snapshot["reconciliation"] = linked
     critical = [
         receipt.fields.get(name, {})
         for receipt, _, job in rows
@@ -246,6 +281,8 @@ def snapshot_result(workspace: Workspace, rows: list[dict], counts: dict, arithm
                 r["tax"],
                 r["reviewed_tax"],
                 r["converted_tax_parts"],
+                r["paid"],
+                r["payment_state"],
                 r["fx"]["id"] if r["fx"] else None,
             ]
             for r in rows
@@ -329,6 +366,10 @@ def render_csv(snapshot: dict) -> str:
             "tax_evidence",
             "verified_tax_contribution",
             "verified_tax_breakdown",
+            "document_kind",
+            "payment_state",
+            "linked_payment_original_currency",
+            "unlinked_balance_original_currency",
         ]
     )
     for row in snapshot["rows"]:
@@ -373,6 +414,10 @@ def render_csv(snapshot: dict) -> str:
                 json.dumps(row["converted_tax_parts"], sort_keys=True)
                 if row["converted_tax_parts"]
                 else None,
+                row.get("document_kind"),
+                row.get("payment_state"),
+                row.get("paid"),
+                row.get("due"),
             ]
         )
     return buffer.getvalue()

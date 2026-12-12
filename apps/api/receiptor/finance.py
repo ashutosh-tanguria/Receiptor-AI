@@ -204,7 +204,7 @@ def finance(fields: dict, metadata: dict) -> dict:
             flags.append(f"MISSING_{key.upper()}")
         elif field.get("status") not in ("confirmed", "supported", "inferred"):
             flags.append(f"UNVERIFIED_{key.upper()}")
-    if metadata["document_kind"] not in ("receipt", "refund"):
+    if metadata["document_kind"] not in ("receipt", "invoice", "refund"):
         flags.append("DOCUMENT_KIND_REVIEW")
     if metadata["total_kind"] not in ("total", "unknown") or metadata["total_kind"] == "unknown" and total:
         flags.append("TOTAL_SEMANTICS_REVIEW")
@@ -319,11 +319,11 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
     refund = any(simplify(line["text"]).startswith(("refund total", "credit note")) for line in good)
     # Conflicting source document type remains out of spend even if the model claims receipt.
     kind = source_payment_kind(good) or extracted.document_kind
-    if refund and kind in ("receipt", "refund"):
+    if refund and kind in ("receipt", "invoice", "refund"):
         kind = "refund"
     invoices = critical_candidates(good).get("invoice_number", [])
     if (
-        kind not in ("payment", "history")
+        kind not in ("payment", "history", "order_confirmation")
         and len({line["page"] for _, line in invoices}) > 1
         and len({simplify(value) for value, _ in invoices}) > 1
     ):

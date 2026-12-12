@@ -1,5 +1,14 @@
 # Receiptor AI build status
 
+## Blue-and-mint design and receipt reconciliation
+
+December 12, 2026, 16:38 IST. Baseline revision `a4bdf69` passed all 47 original backend tests. The official deadline is December 13 at 21:00 IST and the owner target is 19:30 IST. The supplied text describes the blue-and-mint reference. No separate reference image accompanied it.
+
+- Reworked the landing page and overview using the brief's palette and editorial typography. The dashboard puts verified spending, open reviews, trends and a category donut together. The receipt source pane retains the original evidence and workflow. [Desktop and mobile evidence](docs/evidence/blue-mint/README.md)
+- Migration 4 adds protected transaction imports and append-only reconciliation decisions. Payment confirmations and dated history rows preserve page and amount evidence. Bounded CSV import supports column mapping, date order, signed amounts, and replay detection. A successful debit linked to a receipt changes payment coverage and the unlinked balance. It contributes no additional merchant spending. Failed, pending, incoming, contradictory and ambiguous entries stay visible for review.
+- `scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q` exited 0 with 49 tests. The three-source debit and a partial-payment case used real local OCR and the authorized API with synthetic data. Ruff, Next.js lint, typecheck and build passed. Three browser journeys passed during the first visual run. The fourth hit the longstanding local preview's workspace-creation throttle. Follow-up browser checks use an isolated database.
+- Remaining at this checkpoint are follow-up browser evidence for reconciliation, group splits and settlements, Telegram, PWA, release verification and owner-authorized hosting. Provider keys are configured without changes to billing. Account-specific residual quotas were unavailable to the app. The default app caps remain 16 calls per workspace and 40 per service day. The previous always-verify benchmark used five extra calls and matched the same number of labeled fields.
+
 ## Local review workstation and PDF statement
 
 December 12, 2026, 15:47 IST. Engineering revisions [`88fa534`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/88fa534) and [`c89c71a`](https://github.com/ashutosh-tanguria/edvince-hackathon/commit/c89c71a).

@@ -62,7 +62,9 @@ class Extraction(StrictModel):
     service_charge: Claim | None = None
     shipping: Claim | None = None
     rounding: Claim | None = None
-    document_kind: Literal["receipt", "refund", "payment", "history", "multiple", "unknown"] = "unknown"
+    document_kind: Literal[
+        "receipt", "invoice", "refund", "order_confirmation", "payment", "history", "multiple", "unknown"
+    ] = "unknown"
     total_kind: Literal["total", "paid", "balance", "unknown"] = "unknown"
     tax_inclusion: Literal["inclusive", "exclusive", "unknown"] = "unknown"
     discount_application: Literal["already_applied", "subtract", "unknown"] = "unknown"
