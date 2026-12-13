@@ -39,6 +39,8 @@ def question_parts(question: str) -> list[str]:
 def local_plan(question: str) -> QueryPlan:
     text = question.lower().strip(" ?.!")
     text = re.sub(r"\bspend in total\b", "spend overall", text)
+    if re.fullmatch(r"(?:(?:what is|show(?: me)?) (?:my |the )?)?(?:total )?verified spending", text):
+        return QueryPlan(action="summary")
     if re.fullmatch(
         r"(?:which|what) merchant (?:contributed the most|had the (?:highest|most) spending|did i spend the most (?:at|with))",
         text,
