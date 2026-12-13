@@ -119,14 +119,14 @@ function DocumentPane({receipt, token, selected, page, setPage}: {
   </section>;
 }
 
-function FieldRow({name, field, draft, checked, selected, onEdit, onConfirm, onEvidence}: {
-  name: string; field?: Field; draft?: string; checked: boolean; selected: boolean;
+function FieldRow({name, label, field, draft, checked, selected, onEdit, onConfirm, onEvidence}: {
+  name: string; label: string; field?: Field; draft?: string; checked: boolean; selected: boolean;
   onEdit: (value: string) => void; onConfirm: (checked: boolean) => void; onEvidence: () => void;
 }) {
   const id = `field-${name}`;
   const val = draft ?? field?.value ?? "";
   return <div className={`field-row field-${name} ${selected ? "field-selected" : ""}`}>
-    <div className="field-top"><label htmlFor={id}>{fieldLabels[name] || name}</label>
+    <div className="field-top"><label htmlFor={id}>{label}</label>
       <span className={`confidence confidence-${field?.confidence || "unknown"}`}>{field?.status === "confirmed" ? "User confirmed" :
         field?.status === "inferred" ? "Inferred" : field?.status === "supported" ? "High confidence" :
         field?.confidence === "medium" ? "Medium confidence" : field?.confidence === "low" ? "Low confidence" : "Unknown"}</span>
@@ -137,7 +137,7 @@ function FieldRow({name, field, draft, checked, selected, onEdit, onConfirm, onE
         <input id={id} value={val} onChange={e => onEdit(e.target.value)} maxLength={name === "currency" ? 3 : 180}
           placeholder={name === "date" ? "YYYY-MM-DD" : name === "currency" ? "ISO code" : "Unknown"}
           inputMode={["total", "tax", "subtotal", "discount", "tip", "service_charge", "shipping", "rounding"].includes(name) ? "decimal" : "text"}/>}
-      {field?.evidence_ref && <button type="button" className="icon-button evidence-button" aria-label={`Show ${fieldLabels[name]} evidence`}
+      {field?.evidence_ref && <button type="button" className="icon-button evidence-button" aria-label={`Show ${label} evidence`}
         aria-pressed={selected} onClick={onEvidence}><LocateFixed size={17}/></button>}
     </div>
     {field && <div className="field-meta">
@@ -145,7 +145,15 @@ function FieldRow({name, field, draft, checked, selected, onEdit, onConfirm, onE
       {val && draft === undefined && field.status !== "confirmed" && <label className="check-label"><input type="checkbox" checked={checked}
         onChange={e => onConfirm(e.target.checked)}/> Confirm</label>}
     </div>}
-    {!!field?.alternatives.length && <p className="field-alt">Other readings: {field.alternatives.join(", ")}</p>}
+    {!!field?.alternatives.length && (field.status === "confirmed"
+      ? <p className="field-alt">Previous readings {field.alternatives.join(", ")}</p>
+      : <div className="field-alt">
+        <p>{field.source_kind === "model" && field.status === "unsupported" ? "Unconfirmed AI suggestions" : "Unconfirmed readings"}</p>
+        <div className="inline-actions">{field.alternatives.map(value => <button type="button"
+          key={value} className="button secondary small candidate-reading" aria-pressed={draft === value || checked && field.value === value}
+          onClick={() => value === field.value ? onConfirm(true) : onEdit(value)}>
+          Use {value}{field.ai_candidates?.includes(value) ? " · AI suggestion" : ""}</button>)}</div>
+      </div>)}
   </div>;
 }
 
@@ -170,10 +178,6 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
   const payment = draftClass.document_kind === "payment";
   const classificationPatch = Object.fromEntries(Object.entries(classification).filter(([key, value]) =>
     key === "reference" ? !!value.trim() : value !== current[key as keyof Classification]));
-  if (payment && draftClass.purpose === "merchant_expense" && Object.keys(classificationPatch).length) {
-    Object.assign(classificationPatch, {direction: draftClass.direction, status: draftClass.status,
-      purpose: draftClass.purpose, total_kind: draftClass.total_kind});
-  }
   const pending = Object.keys(classificationPatch).length + submitted.length + checked.length + Object.keys(componentPatch).length;
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -183,19 +187,22 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
     setChanges({}); setConfirm({}); setTaxEdits({}); setClassification({});
     if (advance) next?.();
   }
-  function row(name: string) { return <FieldRow key={name} name={name} field={receipt.fields[name]} draft={changes[name]}
+  function row(name: string) { return <FieldRow key={name} name={name}
+    label={payment && name === "total" ? "Transaction amount" : payment && name === "merchant"
+      ? (draftClass.direction === "incoming" ? "Sender" : "Payee") : fieldLabels[name] || name}
+    field={receipt.fields[name]} draft={changes[name]}
     checked={confirm[name] || false} selected={selected === name}
     onEdit={value => setChanges(current => ({...current, [name]: value}))}
     onConfirm={value => setConfirm(current => ({...current, [name]: value}))} onEvidence={() => choose(name)}/>; }
   return <section className="panel fields">
     <div className="panel-head"><div><h2>Extracted fields</h2><p>Review values and record any corrections</p></div><span className="counter">v{receipt.revision}</span></div>
     <form onSubmit={submit}>
-      <div className="breakdown-heading"><h3>Document classification</h3></div>
+      <div className="breakdown-heading"><h3>{payment ? "Payment classification" : "Document classification"}</h3></div>
       <div className="field-grid classification-grid">
         {(payment ? ["document_kind", "total_kind", "direction", "status", "purpose"] as const :
           ["document_kind", "total_kind"] as const).map(key =>
-          <label key={key}>{classificationLabels[key]}
-            <select value={draftClass[key]} disabled={key === "document_kind" && !!current.locked_kind}
+          <label key={key}><span id={`classification-${key}`}>{classificationLabels[key]}</span>
+            <select aria-labelledby={`classification-${key}`} value={draftClass[key]} disabled={key === "document_kind" && !!current.locked_kind}
               onChange={event => setClassification(old => ({...old, [key]: event.target.value}))}>
               {classificationOptions[key].map(value => <option key={value} value={value}>{optionLabel(value)}</option>)}
             </select>
@@ -206,7 +213,13 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
             onChange={event => setClassification(old => ({...old, reference: event.target.value}))}/></label>
         </>}
       </div>
-      {payment && <p className="tax-scope">To include a purchase, confirm an outgoing, successful merchant expense and select Amount paid. Confirm the merchant, date, currency and amount below.</p>}
+      {payment && receipt.flags.includes("PAYMENT_PURPOSE_REVIEW") &&
+        <p className="tax-scope">Choose Merchant expense if this payment was a purchase. Review only the fields marked below.</p>}
+      {payment ? <>
+        <div className="breakdown-heading"><h3>Payment details</h3></div>
+        <div className="field-grid">{["merchant", "total", "date", "currency", "category"].map(row)}</div>
+        <details className="extra-fields"><summary>Printed tax, if shown</summary><div className="field-grid">{row("tax")}</div></details>
+      </> : <>
       <div className="breakdown-heading"><h3>Financial breakdown</h3><span>{receipt.currency ?? "Currency unknown"}</span></div>
       <div className="field-grid">{["subtotal", "discount", "tax", "total"].map(row)}</div>
         <details className="extra-fields derivation"><summary>How the total was checked</summary>
@@ -257,6 +270,7 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
       <details className="extra-fields"><summary>Additional charges, rounding and invoice reference</summary>
         <div className="field-grid">{["tip", "service_charge", "shipping", "rounding", "invoice_number"].map(row)}</div>
       </details>
+      </>}
       <div className="panel-foot edit-foot"><p>{pending ? `${pending} unsaved ${pending === 1 ? "change" : "changes"}` : "Edits are recorded in the receipt history."}</p>
         <div className="inline-actions"><button className="button primary" disabled={!pending || busy || receipt.job.state === "processing" || receipt.job.state === "queued"}>
           {busy ? "Saving…" : "Save changes"}</button>
@@ -304,12 +318,12 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
         <div><span>Spending status</span><Status row={receipt}/></div>
         <div><span>Category</span><strong className="category">{receipt.fields.category?.value ?? "Uncategorized"}{receipt.fields.category?.status === "inferred" ? " · inferred" : ""}</strong></div>
         <div><span>Tax evidence</span><strong>{taxStatus[receipt.result.tax_summary?.status ?? "unknown"]}</strong></div>
-        <div><span>Arithmetic reconciliation</span><strong className={`math-${receipt.result.arithmetic}`}>{receipt.result.arithmetic?.toUpperCase() ?? "UNAVAILABLE"}</strong></div>
+        <div><span>Arithmetic reconciliation</span><strong className={`math-${receipt.result.arithmetic}`}>{receipt.result.arithmetic === "not_applicable" ? "Not applicable" : receipt.result.arithmetic?.toUpperCase() ?? "UNAVAILABLE"}</strong></div>
       </div>
       {!!receipt.flags.length && <Notice tone="note"><strong>Needs review</strong><div className="flag-list">
         {receipt.flags.map(flag => <span key={flag}>{formatFlag(flag)}</span>)}</div></Notice>}
       {receipt.payment_reread_available && <Notice tone="note"><div className="inline-actions">
-        <span>This saved payment has a missing amount or currency. You can reread the original.</span>
+        <span>Reread the stored original to recover any unresolved payment fields.</span>
         <button className="button secondary small" disabled={busy} onClick={() => retry(receipt.id)}><RotateCcw size={14}/> Reread payment source</button>
       </div></Notice>}
       {receipt.job.error && receipt.inclusion !== "excluded" && <Notice tone="note">

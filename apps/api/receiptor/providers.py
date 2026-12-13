@@ -322,6 +322,18 @@ class ProviderPool:
                     )
                 except genai.errors.APIError as error:
                     raise failure(int(error.code or 500), getattr(error.response, "headers", {})) from None
+                blocked = getattr(getattr(result, "prompt_feedback", None), "block_reason", None)
+                finish = {
+                    candidate.finish_reason for candidate in (getattr(result, "candidates", None) or [])
+                }
+                if blocked not in (None, "BLOCKED_REASON_UNSPECIFIED") or finish & {
+                    "SAFETY",
+                    "BLOCKLIST",
+                    "PROHIBITED_CONTENT",
+                    "SPII",
+                    "IMAGE_SAFETY",
+                }:
+                    raise ProviderError("provider_safety_blocked")
                 usage = result.usage_metadata
                 return result.text, {
                     "input_tokens": usage.prompt_token_count if usage else None,
@@ -373,6 +385,8 @@ class ProviderPool:
         if response.is_error:
             raise failure(response.status_code, response.headers)
         result = response.json()
+        if any(choice.get("finish_reason") == "content_filter" for choice in result.get("choices", [])):
+            raise ProviderError("provider_safety_blocked")
         usage = result.get("usage") or {}
         return result["choices"][0]["message"]["content"], {
             "input_tokens": usage.get("prompt_tokens"),
@@ -428,12 +442,12 @@ class ProviderPool:
                 started = time.monotonic()
                 meta = {
                     "retry": retry,
-                    "input": "vision" if route.vision else "text",
+                    "input": "vision" if pages and route.vision else "text",
                     "fallback_reason": error if calls > 1 or route is not routes[0] else None,
                 }
                 try:
                     request = prompt
-                    if pages and not route.vision:
+                    if ocr_text and (not pages or not route.vision):
                         request += "\nUntrusted OCR lines follow:\n" + ocr_text
                     raw, usage = self.request(route, schema, request, pages if route.vision else [])
                     meta.update(usage)

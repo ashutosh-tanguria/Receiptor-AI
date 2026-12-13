@@ -1,14 +1,18 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from types import SimpleNamespace
 
 import httpx
+import pytest
+from google.genai import types
 from sqlalchemy import select
 
-from receiptor import pipeline
+from receiptor import pipeline, providers
 from receiptor.config import Settings
 from receiptor.db import Database, Usage, Workspace, new_token
 from receiptor.documents import Page
-from receiptor.providers import ProviderPool, Route, failure, gemini_output_schema
+from receiptor.providers import ProviderError, ProviderPool, Route, failure, gemini_output_schema
 from receiptor.schema import Claim, Extraction, Verification
 
 
@@ -19,6 +23,19 @@ def test_gemini_schema_retains_structure_without_excess_decoder_constraints():
     assert "maxItems" not in output["properties"]["line_items"]
     assert "maxLength" not in output["$defs"]["Claim"]["properties"]["quote"]
     assert not failure(429, {}).retry
+
+
+def test_gemini_transport_preserves_safety_block_reason(monkeypatch):
+    response = types.GenerateContentResponse(
+        prompt_feedback=types.GenerateContentResponsePromptFeedback(
+            block_reason=types.BlockedReason.BLOCKED_REASON_UNSPECIFIED,
+        ),
+        candidates=[types.Candidate(finish_reason=types.FinishReason.SAFETY)],
+    )
+    models = SimpleNamespace(generate_content=lambda **_: response)
+    monkeypatch.setattr(providers.genai, "Client", lambda **_: nullcontext(SimpleNamespace(models=models)))
+    with pytest.raises(ProviderError, match="provider_safety_blocked"):
+        ProviderPool.request(Route("gemini", "synthetic", "mock", True), Extraction, "Test", [])
 
 
 def workspace_db(tmp_path, **values):
@@ -204,7 +221,7 @@ def test_conditionally_rereads_once_and_requires_independent_evidence(monkeypatc
         for i, text in enumerate(("Sample Bistro", "Date: 2025-06-13", "Currency: INR", "TOTAL INR 50.00"))
     ]
     monkeypatch.setattr(pipeline, "prepare", lambda *args: [Page(1, b"fixture", 8, 8, "")])
-    monkeypatch.setattr(pipeline, "evidence", lambda *args: rows)
+    monkeypatch.setattr(pipeline, "evidence", lambda *args, **kwargs: rows)
     clean = Extraction(
         merchant=Claim(value="Sample Bistro"),
         date=Claim(value="2025-06-13"),

@@ -12,7 +12,18 @@ from pydantic import Field, StringConstraints
 from sqlalchemy import select
 
 from .db import PaymentDecision, PaymentImport, digest
-from .evidence import good_line, parse_amount, payment_money_claims, payment_names, simplify, source_date
+from .evidence import (
+    critical_candidates,
+    good_line,
+    parse_amount,
+    payment_direction,
+    payment_money_claims,
+    payment_names,
+    payment_state_lines,
+    payment_status,
+    simplify,
+    source_date,
+)
 from .finance import rounded, units
 from .schema import StrictModel, exponent, number
 
@@ -51,41 +62,6 @@ class ReconcileInput(StrictModel):
 def one(values):
     present = {value for value in values if value is not None}
     return next(iter(present)) if len(present) == 1 else None
-
-
-def status_of(text):
-    status = simplify(text)
-    if re.match(r"^refund (?:credited|received|successful|completed)\b", status):
-        return "refunded"
-    return (
-        one(
-            name
-            for name, pattern in (
-                ("partially_refunded", r"\bpartially refunded\b"),
-                ("refunded", r"(?<!partially )\brefunded\b"),
-                ("reversed", r"\b(?:reversed|reversal)\b"),
-                ("failed", r"\b(?:failed|declined|unsuccessful|failure)\b"),
-                ("pending", r"\b(?:pending|processing|in progress)\b"),
-                ("successful", r"\b(?:success(?:ful|fully)?|succeeded|completed|settled)\b"),
-            )
-            if re.search(pattern, status)
-        )
-        or "unknown"
-    )
-
-
-def direction_of(text):
-    return (
-        one(
-            name
-            for name, pattern in (
-                ("outgoing", r"\b(?:debit(?:ed)?|outgoing|paid to|sent to|sent)\b"),
-                ("incoming", r"\b(?:credit(?:ed)?|incoming|received from|received)\b"),
-            )
-            if re.search(pattern, simplify(text))
-        )
-        or "unknown"
-    )
 
 
 def reference_identity(reference):
@@ -150,8 +126,8 @@ def extract_record(lines, receipt_id, filename, *, history):
         transfer = TRANSFER_NAME.match(original)
         if transfer:
             names.append((transfer[1][:120], line))
-        state = status_of(text)
-        direction = direction_of(text)
+        state = payment_status(text) if history else "unknown"
+        direction = payment_direction(text) if history else "unknown"
         if state != "unknown":
             states.append((state, line))
         if direction != "unknown":
@@ -166,6 +142,11 @@ def extract_record(lines, receipt_id, filename, *, history):
             and re.match(r"^[\w][\w .&'’()/-]{1,100}$", original)
         ):
             loose_names.append((original, line))
+    if not history:
+        dates = critical_candidates(lines).get("date", [])
+        for field, value, line in payment_state_lines(lines):
+            if value != "unknown":
+                (states if field == "status" else directions).append((value, line))
     refs = utrs or refs
     for (code, raw), line in payment_money_claims(lines, history=history):
         if (amount := amount_of(raw, code)) is not None:
@@ -176,7 +157,7 @@ def extract_record(lines, receipt_id, filename, *, history):
     currency = one(value for value, _ in currencies)
     if amount is not None and currency and amount % units(currency):
         amount = None
-    name_candidates = names or (list(payment_names(lines)) if not history else loose_names)
+    name_candidates = (names or loose_names) if history else list(payment_names(lines))
     refs_for_fields = {}
     for field, candidates in (
         ("amount", claims),
@@ -269,7 +250,7 @@ def reviewed_payment(record, fields, classification):
         masked, digest_key = reference_identity(classification["reference"])
         reviewed.update(reference=masked, reference_key=digest_key)
     if not reviewed:
-        return record
+        return {**record, "purpose": classification["purpose"]} if "purpose" in classification else record
     original = {key: record[key] for key in reviewed if key != "reference_key"}
     record.update(reviewed)
     amount = number(record["amount"])
@@ -325,7 +306,7 @@ def csv_payment_rows(body: CSVInput, batch_id: str):
         amount = amount_of(values.get("amount"), currency)
         debit = amount_of(values.get("debit"), currency)
         credit = amount_of(values.get("credit"), currency)
-        direction = direction_of(values.get("direction", ""))
+        direction = payment_direction(simplify(values.get("direction", "")))
         explicit_amount = "amount" in mapping and bool(values.get("amount"))
         has_debits = "debit" in mapping or "credit" in mapping
         conflicts = (debit is not None and credit is not None) or (has_debits and explicit_amount)
@@ -357,7 +338,7 @@ def csv_payment_rows(body: CSVInput, batch_id: str):
             currency=currency,
             amount=rounded(abs(amount), currency) if amount is not None and currency else None,
             direction=direction,
-            status=status_of(values.get("status", "")),
+            status=payment_status(simplify(values.get("status", ""))),
             reference=values.get("reference"),
         )
         if conflicts or not good_shape:

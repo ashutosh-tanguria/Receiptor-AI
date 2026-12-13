@@ -66,7 +66,7 @@ def legacy_payment_can_reread(receipt, job):
         and job.attempt < JOB_ATTEMPTS
         and receipt.result.get("verification_policy") != POLICY
         and document_kind(receipt) == "payment"
-        and any(receipt.fields.get(key, {}).get("value") is None for key in ("total", "currency"))
+        and any(receipt.fields.get(key, {}).get("status") != "supported" for key in CORE)
         and all(field.get("source_kind") != "human" for field in receipt.fields.values())
         and not receipt.result.get("metadata", {}).get("payment_review")
     )
@@ -196,12 +196,13 @@ class Service:
 
     def _notify_review_verified(self, session, receipt, row, snapshot, previous):
         review = receipt.result.get("metadata", {}).get("payment_review", {})
-        details = receipt_details(row, category=row["category"], reporting_currency=snapshot["currency"])
+        details = receipt_details(
+            row, category=row["category"] or "Uncategorized", reporting_currency=snapshot["currency"]
+        )
         method = review.get("method") or source_payment_method(receipt.evidence)
-        if method:
-            details += f"\nPayment method: {method}"
+        details += f"\n💳 Payment method: {method or 'Not shown'}"
         tax = receipt.result.get("tax_summary", {}).get("effective")
-        details += f"\nTax: {money_text(row['currency'], tax) if tax is not None else 'Unknown'}"
+        details += f"\n🧾 Tax: {money_text(row['currency'], tax) if tax is not None else 'Not shown'}"
         details += (
             f"\nVerification: User confirmed\nPrevious status: {previous.replace('_', ' ').title()}"
             f"\nCurrent status: Verified\n\nTotal verified spending: "
@@ -231,6 +232,7 @@ class Service:
             details = receipt_details(row) + "\n\nThis copy was excluded from verified spending."
         elif (
             records
+            and not row["needs_review"]
             and row.get("payment_evidence") == "supported"
             and all(
                 not payment["issues"] and payment["status"] in ("successful", "refunded", "pending", "failed")

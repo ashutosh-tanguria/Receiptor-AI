@@ -40,7 +40,7 @@ export type Snapshot = {
 };
 export type Field = {
   value: string | null; confidence: string; status: string; reasons: string[];
-  quote: string | null; page: number | null; evidence_ref: string | null; alternatives: string[];
+  quote: string | null; page: number | null; evidence_ref: string | null; alternatives: string[]; ai_candidates?: string[];
   source_kind: string | null;
 };
 export type Evidence = { id: string; page: number; kind: string; text: string; box: number[] | null };
@@ -100,6 +100,7 @@ export function processingMessage(code: string) {
     budget_or_verification_used: "The daily AI budget or the receipt’s reread allowance has been reached.",
     provider_timeout_or_network: "The model provider timed out or could not be reached.",
     invalid_provider_output: "The model returned an unreadable response.",
+    provider_safety_blocked: "The model declined the input. Review the source directly.",
     no_readable_ocr: "No readable text was found. Try a sharper scan or review the original.",
     private_storage_unavailable: "Private storage could not be reached. The document can be retried.",
     document_processing_error: "Processing paused. Try again from the receipt.",
@@ -110,6 +111,9 @@ export function processingMessage(code: string) {
 export const formatFlag = (flag: string) => {
   const labels: Record<string, string> = {
     TOTAL_MISMATCH: "Printed total differs from the breakdown", DOCUMENT_KIND_REVIEW: "Document type needs review",
+    PAYMENT_PURPOSE_REVIEW: "Confirm the payment purpose", PAYMENT_STATUS_REVIEW: "Confirm the payment status",
+    PAYMENT_DIRECTION_REVIEW: "Confirm whether money was sent or received",
+    TOTAL_SEMANTICS_REVIEW: "Confirm what the amount represents",
     MODEL_RETRY_AVAILABLE: "AI extraction unavailable", INVALID_MINOR_UNIT: "Amount has invalid currency precision",
     TAX_COMPONENT_MISMATCH: "Tax amounts or components disagree",
     REFUND_NEEDS_EVIDENCE: "Refund direction needs source evidence",

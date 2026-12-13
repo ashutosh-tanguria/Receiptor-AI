@@ -301,6 +301,7 @@ function App() {
     try {
       const data = await json<Receipt>(`/api/receipts/${id}`, work.token);
       if (activeReceipt.current === id) setReceipt(data);
+      return data;
     } catch (err) { if (activeReceipt.current === id) setReceiptError(readableError(err)); }
     finally { if (activeReceipt.current === id) setReceiptLoading(false); }
   }
@@ -379,8 +380,15 @@ function App() {
       await json(`/api/receipts/${target.id}`, work?.token, {
         method:"PATCH",body:JSON.stringify({revision:target.revision, changes, confirmations, tax_components: taxComponents, classification}),
       });
-      if (work) await Promise.all([loadReceipt(target.id, false), refresh(work)]);
-    }, "Corrections saved.");
+      if (work) {
+        const [updated] = await Promise.all([loadReceipt(target.id, false), refresh(work)]);
+        setSuccess(updated?.classification.document_kind === "payment"
+          ? updated.inclusion === "verified" ? "Payment confirmed and included in verified spending."
+            : updated.needs_review ? "Payment saved. Resolve the remaining review items to include it in spending."
+            : "Payment saved outside verified spending."
+          : "Corrections saved.");
+      }
+    });
   }
   function decide(target: Receipt, candidate: string, action: string) {
     void mutate(async () => {

@@ -468,6 +468,7 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
         wallet_row = detail(wallet)
         assert wallet_row["inclusion"] == "payment_held"
         assert wallet_row["classification"]["status"] == "successful"
+        assert wallet_row["flags"] == ["PAYMENT_PURPOSE_REVIEW"]
         assert wallet_row["fields"]["total"]["value"] == "50.00"
         assert wallet_row["tax"] is None
 
@@ -608,8 +609,15 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
             if wallet in json.dumps(message["reply_markup"]) and "EXPENSE VERIFIED" in message["text"]
         ]
         assert len(wallet_outcomes) == 1
+        wallet_reviews = [
+            message
+            for message in messages
+            if wallet in json.dumps(message["reply_markup"]) and "REVIEW REQUIRED" in message["text"]
+        ]
+        assert len(wallet_reviews) == 1
+        assert "Payment purpose" in wallet_reviews[0]["text"]
         assert "User confirmed" in wallet_outcomes[0]["text"]
-        assert "Tax: Unknown" in wallet_outcomes[0]["text"]
+        assert "Tax: Not shown" in wallet_outcomes[0]["text"]
         assert body.count("SETTLEMENT COMPLETED") == 1
         for receipt_id in (receipt, purchase["id"], duplicate, gst, refund):
             outcome_messages = [

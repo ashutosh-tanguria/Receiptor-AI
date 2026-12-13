@@ -200,6 +200,9 @@ def review_details(row, fields, issues):
         "TOTAL_MISMATCH": "Printed total: the available breakdown does not reconcile.",
         "TAX_COMPONENT_MISMATCH": "Tax: the printed tax amount or components conflict.",
         "DOCUMENT_KIND_REVIEW": "Document type: confirm whether this is an expense, refund or payment.",
+        "PAYMENT_PURPOSE_REVIEW": "Payment purpose: confirm whether this was a merchant purchase or a personal transfer.",
+        "PAYMENT_DIRECTION_REVIEW": "Payment direction: confirm whether money was sent or received.",
+        "PAYMENT_STATUS_REVIEW": "Payment status: confirm whether the transfer was successful, pending or failed.",
         "TOTAL_SEMANTICS_REVIEW": "Printed total: confirm whether this is the total, a payment or a balance.",
     }
     attention = []

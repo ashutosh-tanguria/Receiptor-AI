@@ -15,7 +15,7 @@ from .fx import convert, fx_key, identity
 from .payments import extract_document, reconciliation
 from .schema import number
 
-POLICY = "receiptor-6"
+POLICY = "receiptor-7"
 TOTALS = (
     "verified",
     "provisional",
@@ -256,11 +256,14 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
     by_expense = {expense["id"]: expense for expense in linked["expenses"]}
     payment_reviews = {}
     reviewed_payments = set()
+    linked_sources = set()
     for payment in linked["payments"]:
         for source in payment["sources"]:
             if receipt_id := source.get("receipt_id"):
                 if source.get("reviewed_source_readings"):
                     reviewed_payments.add(receipt_id)
+                if payment["state"] == "linked":
+                    linked_sources.add(receipt_id)
                 payment_reviews[receipt_id] = (
                     payment_reviews.get(receipt_id, False)
                     or bool(source["issues"])
@@ -277,12 +280,14 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
             row["payment_evidence"] = (
                 "review" if payment_review else "reviewed" if row["id"] in reviewed_payments else "supported"
             )
-            if not payment_review:
+            if not payment_review and row["document_kind"] == "history":
                 row["flags"] = []
+            elif row["id"] in linked_sources:
+                row["flags"] = [flag for flag in row["flags"] if flag != "PAYMENT_PURPOSE_REVIEW"]
         row["needs_review"] = (
             row["inclusion"] in ("unknown", "provisional", "possible_duplicate", "fx_pending")
             or row["inclusion"] == "payment_held"
-            and row.get("payment_evidence") not in ("supported", "reviewed")
+            and (bool(row["flags"]) or row.get("payment_evidence") not in ("supported", "reviewed"))
             or row["inclusion"] == "verified"
             and row["tax_evidence"] in ("conflict", "partial")
         )

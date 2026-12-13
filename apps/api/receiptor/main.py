@@ -820,8 +820,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     metadata["total_kind"] = total_kind
                 review = dict(metadata.get("payment_review", {}))
                 for key, updated in classification.items():
-                    if updated != review.get(key):
-                        before = review.get(key)
+                    before = review.get(key, metadata.get("source_payment", {}).get(key))
+                    if updated != before:
                         changes[f"payment_{key}"] = {
                             "before": reference_identity(before)[0] if key == "reference" else before,
                             "after": reference_identity(updated)[0] if key == "reference" else updated,

@@ -179,7 +179,7 @@ function NotificationSettings({endpoint, token, initial}: {endpoint: string; tok
       <fieldset className="notification-options" disabled={!preferences.enabled || busy}>
         <legend>Financial activity and alerts</legend>
         {notificationOptions.map(([key, label]) => <label key={key} className="check-label">
-          <input type="checkbox" checked={preferences[key]} onChange={event => set(key, event.target.checked)}/>{label}
+          <input type="checkbox" checked={preferences[key]} onChange={event => set(key, event.target.checked)}/><span>{label}</span>
         </label>)}
       </fieldset>
       <fieldset className="notification-options" disabled={!preferences.enabled || busy}>

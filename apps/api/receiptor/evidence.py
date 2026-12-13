@@ -32,11 +32,11 @@ PAYMENT_METHOD = re.compile(
     r"^(?:payment (?:method|mode)|paid (?:by|via|with))\s*[:=]?\s*"
     r"(upi|cash|credit card|debit card|card|bank transfer|net banking)(?:\b|$)"
 )
-PAYMENT_AMOUNT_LABEL = re.compile(
-    r"^(?:amount(?: paid| received| sent| credited| debited)?|payment amount|transfer amount|"
-    r"refund amount|total paid)(?:\s*[:=]\s*|\s+)",
-    re.IGNORECASE,
+PAYMENT_AMOUNT_TITLE = (
+    r"(?:amount(?: paid| received| sent| credited| debited)?|payment amount|transfer amount|"
+    r"refund amount|total paid)"
 )
+PAYMENT_AMOUNT_LABEL = re.compile(rf"^{PAYMENT_AMOUNT_TITLE}(?:\s*[:=]\s*|\s+)", re.IGNORECASE)
 MONEY_LINE = re.compile(
     rf"(?P<prefix>₹|€|£|rs\.?|[a-z]{{3}})?\s*(?P<amount>[+−-]?\s*{MONEY_DIGITS})"
     r"\s*(?P<suffix>₹|€|£|rs\.?|[a-z]{3})?",
@@ -52,7 +52,24 @@ CATEGORY_HINTS = {
 }
 ITEM = re.compile(r"^(.{1,100}?)\s*[x×]\s*([\d.,]+)\s*@\s*([\d.,]+)\s*=\s*([\d.,]+)\s*$", re.IGNORECASE)
 PAYMENT_HEADING = re.compile(
-    r"^(?:payment|transaction|upi transfer|bank transfer) (?:confirmation|successful|succeeded|completed|failed|pending|declined)\b"
+    r"^(?:[^\s]{1,3}\s+)?(?:payment|transaction|upi transfer|bank transfer|transfer) "
+    r"(?:confirmation|successful|succeeded|completed|failed|pending|declined|reversed)\b"
+    r"|^(?:paid|sent|received) successfully\b"
+)
+PAYMENT_SECTION = re.compile(
+    r"^(?P<label>paid to|sent to|received from|payee|merchant|debited from|credited to)"
+    r"(?:\s*[:=]\s*|\s+|$)(?P<value>.*)$",
+    re.IGNORECASE,
+)
+PAYMENT_NOISE = re.compile(
+    r"^(?:(?:available|closing|opening|account|wallet|remaining) )?balance\b|"
+    r"^(?:(?:service |transfer |processing )?fees?|cashback|rewards?|discount|offers?|tax|"
+    r"payments? up to|get (?:rewards?|cashback|offers?)|limits?|(?:daily|transaction|payment|transfer) limits?|"
+    r"help|support|contact|report|pay again|advertisement|promotions?)\b"
+)
+PAYMENT_AMOUNT_SUFFIX = re.compile(
+    rf"(?<![\w@])(?:₹|€|£|rs\.?|[a-z]{{3}})\s*{MONEY_DIGITS}\s*$",
+    re.IGNORECASE,
 )
 HISTORY_HEADING = re.compile(r"^(?:payment|transaction) history\b")
 HISTORY_ROW = re.compile(r"\b(?:debit|credit)[^a-z]{1,6}(?:success(?:ful)?|failed|pending)\b")
@@ -122,19 +139,57 @@ def payment_money_line(text: str, *, history: bool = False) -> tuple[str | None,
 
 
 def payment_money_claims(lines: list[dict], *, history: bool = False):
+    anchors = [
+        line
+        for line in lines
+        if good_line(line)
+        and (PAYMENT_SECTION.match(line["text"]) or PAYMENT_HEADING.match(simplify(line["text"])))
+    ]
+    counterparties = {id(line) for _, line in payment_names(lines)} if not history else set()
     previous = {}
     for line in lines:
         text = line["text"].strip()
-        before = previous.get((line["page"], line["kind"]), "")
-        previous[(line["page"], line["kind"])] = simplify(text).rstrip(":")
-        if not PAYMENT_AMOUNT_LABEL.match(text) and re.fullmatch(
-            r"(?:(?:available|closing|opening|account|wallet|remaining) )?balance|"
-            r"(?:service |transfer |processing )?fees?|(?:cashback|rewards?|discount|offers?)(?: (?:up to|earned|available))?|tax",
-            before,
-        ):
+        key = (line["page"], line["kind"])
+        prior = previous.get(key)
+        before = simplify(prior["text"]) if prior else ""
+        previous[key] = line
+        if PAYMENT_NOISE.match(simplify(text)):
             continue
-        if claim := payment_money_line(text, history=history):
+        separate_label = (
+            prior
+            and re.fullmatch(rf"{PAYMENT_AMOUNT_TITLE}\s*[:=]?", before)
+            and payment_amount_context(prior, line)
+        )
+        if separate_label and (claim := payment_money_line(f"Amount: {text}")):
             yield claim, line
+        elif claim := payment_money_line(text, history=history):
+            if (
+                PAYMENT_AMOUNT_LABEL.match(text)
+                or not PAYMENT_NOISE.match(before)
+                and (history or any(payment_amount_context(anchor, line) for anchor in anchors))
+            ):
+                yield claim, line
+        else:
+            section = PAYMENT_SECTION.match(text)
+            residual = section["value"] if section else text if id(line) in counterparties else ""
+            if residual and (suffix := payment_amount_suffix(residual)):
+                yield suffix[0], line
+
+
+def payment_amount_context(label: dict, line: dict) -> bool:
+    if label["page"] != line["page"] or not (label.get("box") and line.get("box")):
+        return label["page"] == line["page"]
+    _, y, _, height = label["box"]
+    return y - height <= line["box"][1] <= y + height * 6
+
+
+def payment_amount_suffix(text: str):
+    # Try each possible boundary so a word at the end of a payee name cannot swallow the currency.
+    for match in PAYMENT_AMOUNT_SUFFIX.finditer(text):
+        raw = match[0]
+        if claim := payment_money_line(raw):
+            return claim, text[: match.start()].rstrip(" -:·")
+    return None
 
 
 def source_date(text: str) -> str | None:
@@ -188,44 +243,70 @@ def source_date(text: str) -> str | None:
     return None
 
 
+def payment_counterparty(value: str) -> str | None:
+    suffix = payment_amount_suffix(value)
+    name = suffix[1] if suffix else value.strip()
+    if (
+        re.fullmatch(r"[^\W\d_][\w .'’&()-]{1,95}", name)
+        and not re.search(
+            r"^(?:debited|credited|transaction|payment|bank|upi|transfer details|phonepe|google pay|paytm|bhim)\b",
+            name,
+            re.IGNORECASE,
+        )
+        and not PAYMENT_NOISE.match(simplify(name))
+        and not re.search(r"\d{5,}|\b\d{2,}[ .-]+\d{2,}[ .-]+\d{2,}\b", name)
+    ):
+        return name
+    return None
+
+
 def payment_names(lines):
     for label in lines:
         if not good_line(label):
             continue
-        label_text = label["text"].strip()
-        inline = re.match(
-            r"^(?:paid to|sent to|received from|payee|merchant)\s*:?\s+(.+)$", label_text, re.IGNORECASE
-        )
-        if inline:
-            yield inline[1][:120], label
-        elif re.fullmatch(
-            r"(?:paid to|sent to|received from|payee|merchant)\s*:?", label_text, re.IGNORECASE
-        ) and label.get("box"):
+        section = PAYMENT_SECTION.match(label["text"].strip())
+        if not section or simplify(section["label"]) in ("debited from", "credited to"):
+            continue
+        if section["value"]:
+            if name := payment_counterparty(section["value"]):
+                yield name, label
+        elif label.get("box"):
             x, y, _, height = label["box"]
             choices = [
-                line
+                (line, name)
                 for line in lines
                 if good_line(line)
                 and line.get("box")
                 and line["page"] == label["page"]
-                and x - height <= line["box"][0] <= x + height * 6
-                and y < line["box"][1] <= y + height * 5
-                and re.fullmatch(r"[^\W\d_][\w .'’&-]{1,95}", line["text"].strip())
-                and not re.search(
-                    r"^(?:debited|credited|transaction|payment|bank|UPI|transfer details)\b",
-                    line["text"],
-                    re.IGNORECASE,
-                )
+                and x - height <= line["box"][0] <= x + height * 7
+                and y + height // 2 < line["box"][1] <= y + height * 5
+                and not PAYMENT_SECTION.match(line["text"].strip())
+                and (name := payment_counterparty(line["text"].strip()))
             ]
             if choices:
-                line = min(choices, key=lambda item: item["box"][1])
-                yield line["text"].strip(), line
+                line, name = min(choices, key=lambda item: item[0]["box"][1])
+                yield name, line
 
 
 def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
     found = defaultdict(list)
+    if source_payment_kind(lines) == "payment":
+        for line in lines:
+            text = simplify(line["text"])
+            if re.match(
+                r"^(?:(?:date|payment date|transaction date|transfer date)\b|(?:paid on |on )?\d)", text
+            ) and (day := source_date(text)):
+                found["date"].append((day, line))
+            if re.match(r"^(?:currency|devise)\s*[:=]?", text) and (code := money_currency(text)):
+                found["currency"].append((code, line))
+        for name, line in payment_names(lines):
+            found["merchant"].append((name, line))
+        for (code, amount), line in payment_money_claims(lines):
+            found["total"].append((amount, line))
+            if code:
+                found["currency"].append((code, line))
+        return found
     currency = source_money_currency(lines)
-    payment = source_payment_kind(lines) == "payment"
     for line in lines:
         text = simplify(line["text"])
         if not text:
@@ -241,27 +322,17 @@ def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
                 )
                 if re.search(RISKY_TOTAL, residual):
                     continue
-                if payment:
-                    continue  # Payment evidence uses its own labels and standalone amount layout.
             # Percentages identify tax rates, not tax amounts.
             residual = re.sub(r"\(?\s*\d+(?:[.,]\d+)?\s*%\s*\)?", " ", residual)
             tokens = AMOUNT.findall(INR_PREFIX.sub(" ", residual))
             if len(tokens) == 1 and (value := parse_amount(tokens[0], currency)) is not None:
                 found[field].append((value, line))
-        if (re.search(DATE_LABEL, text) or payment and re.match(r"^(?:on\s+)?\d", text)) and (
-            parsed_date := source_date(text)
-        ):
+        if re.search(DATE_LABEL, text) and (parsed_date := source_date(text)):
             found["date"].append((parsed_date, line))
         document_currency = re.search(r"^(?:currency|devise|通\s*貨|मुद्रा)\s*[:=]?\s*(.*)", text)
         if document_currency or re.search(LABELS["total"], text):
             scope = document_currency[1] if document_currency else text
             if code := money_currency(scope):
-                found["currency"].append((code, line))
-    if payment:
-        found["merchant"] = list(payment_names(lines))
-        for (code, amount), line in payment_money_claims(lines):
-            found["total"].append((amount, line))
-            if code:
                 found["currency"].append((code, line))
     for line in lines:
         invoice = re.search(INVOICE, line["text"], re.IGNORECASE)
@@ -287,6 +358,16 @@ def source_payment_method(lines: list[dict]) -> str | None:
         if good_line(line)
         if (match := PAYMENT_METHOD.match(simplify(line["text"])))
     }
+    if (
+        not methods
+        and source_payment_kind(lines) == "payment"
+        and any(
+            good_line(line)
+            and re.match(r"^upi(?:\s+transaction (?:id|reference)\b|$)", simplify(line["text"]))
+            for line in lines
+        )
+    ):
+        methods.add("upi")
     if len(methods) == 1:
         method = methods.pop()
         return method.upper() if method == "upi" else method.title()
@@ -337,6 +418,60 @@ def source_payment_kind(lines: list[dict]) -> str | None:
     ):
         return "payment"
     return None
+
+
+def payment_status(text: str) -> str:
+    if re.search(r"\bnot (?:yet )?(?:successful|completed|settled)\b", text):
+        return "unknown"
+    if re.match(r"^refund (?:credited|received|successful|completed)\b", text):
+        return "refunded"
+    states = {
+        name
+        for name, pattern in (
+            ("partially_refunded", r"\bpartially refunded\b"),
+            ("refunded", r"(?<!partially )\brefunded\b"),
+            ("reversed", r"\b(?:reversed|reversal)\b"),
+            ("failed", r"\b(?:failed|declined|unsuccessful|failure)\b"),
+            ("pending", r"\b(?:pending|processing|in progress)\b"),
+            ("successful", r"\b(?:success(?:ful|fully)?|succeeded|completed|settled)\b"),
+        )
+        if re.search(pattern, text)
+    }
+    return next(iter(states)) if len(states) == 1 else "unknown"
+
+
+def payment_direction(text: str) -> str:
+    debit = re.search(r"\b(?:debit(?:ed)?|outgoing|paid to|paid successfully|sent)\b", text)
+    credit = re.search(r"\b(?:credit(?:ed)?|incoming|received)\b", text)
+    if bool(debit) == bool(credit):
+        return "unknown"
+    return "outgoing" if debit else "incoming"
+
+
+def payment_state_lines(lines: list[dict]):
+    for line in lines:
+        if not good_line(line):
+            continue
+        text = simplify(line["text"])
+        if PAYMENT_HEADING.match(text) or re.match(
+            r"^(?:(?:(?:payment|transaction|transfer) )?status(?:\s+|[:=])|refund |successful[.!]?$)", text
+        ):
+            yield "status", payment_status(text), line
+        if section := PAYMENT_SECTION.match(text):
+            yield "direction", payment_direction(section["label"]), line
+        elif re.match(
+            r"^(?:money |payment |transfer )?(?:received|sent|credited|debited)(?: successfully)?[.!]?$", text
+        ) or re.match(r"^(?:paid|received|sent) successfully\b|^refund (?:credited|received)\b", text):
+            yield "direction", payment_direction(text), line
+            yield "status", payment_status(text), line
+
+
+def source_payment_state(lines: list[dict]) -> dict[str, str]:
+    states = defaultdict(set)
+    for field, value, _ in payment_state_lines(lines):
+        if value != "unknown":
+            states[field].add(value)
+    return {field: next(iter(values)) for field, values in states.items() if len(values) == 1}
 
 
 def context_quote(quote: str, line: str) -> bool:
@@ -413,7 +548,7 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
             fields[name] = field_status(value, "medium", "inferred", "Inferred expense category", **meta)
             continue
         options = candidates.get(name, [])
-        if name == "merchant" and not options:
+        if name == "merchant" and not options and not payment:
             options = [
                 (line["text"], line)
                 for line in lines
@@ -423,8 +558,12 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
             line
             for candidate, line in options
             if same(name, value, candidate)
-            and line["page"] == field.page
-            and context_quote(field.quote, line["text"])
+            and (
+                payment
+                and name in CORE
+                or line["page"] == field.page
+                and context_quote(field.quote, line["text"])
+            )
         ]
         conflict = [
             candidate for candidate, line in options if good_line(line) and not same(name, value, candidate)
@@ -437,6 +576,7 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
                 "Source and proposed value disagree or multiple readings exist",
                 **meta,
                 alternatives=list(dict.fromkeys([value, *conflict]))[:8],
+                ai_candidates=[value] if provider == "model" else [],
             )
         elif correct:
             source = next((line for line in correct if line["kind"] == "ocr" and good_line(line)), correct[0])
@@ -449,6 +589,7 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
                 **{
                     **meta,
                     "quote": source["text"],
+                    "page": source["page"],
                     "source_kind": source["kind"],
                     "evidence_ref": source["id"],
                 },
@@ -462,6 +603,7 @@ def match_fields(extraction: Extraction, lines: list[dict], provider: str) -> di
                 "No matching labeled source evidence",
                 **meta,
                 alternatives=[value],
+                ai_candidates=[value] if provider == "model" else [],
             )
     return fields
 
@@ -665,7 +807,7 @@ def local_extract(lines: list[dict]) -> Extraction:
         {
             **claims,
             "document_kind": kind,
-            "total_kind": "total" if "total" in claims else "unknown",
+            "total_kind": ("paid" if kind == "payment" else "total") if "total" in claims else "unknown",
             "tax_inclusion": tax_inclusion,
             "line_items": items[:60],
             "line_basis": "gross" if inclusive else "unknown",

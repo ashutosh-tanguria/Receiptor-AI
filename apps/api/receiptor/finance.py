@@ -14,6 +14,7 @@ from .evidence import (
     simplify,
     source_money_currency,
     source_payment_kind,
+    source_payment_state,
     tax_entries,
 )
 from .schema import CORE, MONEY, Extraction, exponent, number
@@ -175,8 +176,12 @@ def tax_summary(fields: dict, metadata: dict, minor: Decimal | None) -> dict:
     }
 
 
+def payment_classification(metadata):
+    return {**metadata.get("source_payment", {}), **metadata.get("payment_review", {})}
+
+
 def merchant_payment(metadata):
-    review = metadata.get("payment_review", {})
+    review = payment_classification(metadata)
     return (
         metadata.get("document_kind") == "payment"
         and metadata.get("total_kind") == "paid"
@@ -214,21 +219,37 @@ def finance(fields: dict, metadata: dict) -> dict:
             flags.append(f"MISSING_{key.upper()}")
         elif field.get("status") not in ("confirmed", "supported"):
             flags.append(f"UNVERIFIED_{key.upper()}")
+    if metadata["document_kind"] == "payment":
+        payment = payment_classification(metadata)
+        direction, status = payment.get("direction", "unknown"), payment.get("status", "unknown")
+        if direction == "unknown":
+            flags.append("PAYMENT_DIRECTION_REVIEW")
+        if status == "unknown":
+            flags.append("PAYMENT_STATUS_REVIEW")
+        if total is not None and metadata["total_kind"] != "paid":
+            flags.append("TOTAL_SEMANTICS_REVIEW")
+        if total is not None and total <= 0:
+            flags.append("PAYMENT_AMOUNT_REVIEW")
+        if total is not None and minor and total % minor:
+            flags.append("INVALID_MINOR_UNIT")
+        if (
+            direction == "outgoing"
+            and status == "successful"
+            and payment.get("purpose", "unknown") == "unknown"
+        ):
+            flags.append("PAYMENT_PURPOSE_REVIEW")
+        result["arithmetic"] = "not_applicable"
+        return result
     if any(
         fields.get(key, {}).get("status") != "confirmed" for key in metadata.get("unreadable_adjustments", [])
     ):
         flags.append("UNREADABLE_ADJUSTMENT")
     if any(fields.get(key, {}).get("status") == "conflict" for key in ("subtotal", "discount", *ADJUSTMENTS)):
         flags.append("CONFLICT_BREAKDOWN")
-    payment_expense = merchant_payment(metadata)
-    if metadata["document_kind"] not in ("receipt", "invoice", "refund") and not payment_expense:
+    if metadata["document_kind"] not in ("receipt", "invoice", "refund"):
         flags.append("DOCUMENT_KIND_REVIEW")
-    if not payment_expense and (
-        metadata["total_kind"] not in ("total", "unknown") or metadata["total_kind"] == "unknown" and total
-    ):
+    if metadata["total_kind"] not in ("total", "unknown") or metadata["total_kind"] == "unknown" and total:
         flags.append("TOTAL_SEMANTICS_REVIEW")
-    if payment_expense and total is not None and total <= 0:
-        flags.append("PAYMENT_AMOUNT_REVIEW")
     if minor and any(amount is not None and amount % minor for amount in amounts.values()):
         flags.append("INVALID_MINOR_UNIT")
     if total is not None and total < 0 and not metadata.get("refund_evidence"):
@@ -349,6 +370,13 @@ def supported_metadata(extracted: Extraction, fields: dict, lines: list[dict]) -
     refund = any(simplify(line["text"]).startswith(("refund total", "credit note")) for line in good)
     # Conflicting source document type remains out of spend even if the model claims receipt.
     kind = source_payment_kind(good) or extracted.document_kind
+    if kind == "payment":
+        return {
+            "tax_schema": TAX_SCHEMA,
+            "document_kind": kind,
+            "source_payment": source_payment_state(good),
+            "total_kind": "paid" if fields["total"]["status"] == "supported" else extracted.total_kind,
+        }
     if refund and kind in ("receipt", "invoice", "refund"):
         kind = "refund"
     invoices = critical_candidates(good).get("invoice_number", [])
@@ -533,7 +561,17 @@ def financial_view(fields: dict, saved: dict, evidence: list[dict]) -> tuple[dic
     spending_flags = [flag for flag in flags if not flag.endswith("_CATEGORY")]
     if spending_flags != flags:
         saved = {**saved, "flags": spending_flags, "review": bool(spending_flags)}
-    if not saved.get("extraction") or saved.get("metadata", {}).get("tax_schema") == TAX_SCHEMA:
+    metadata = saved.get("metadata", {})
+    if metadata.get("document_kind") == "payment" and "source_payment" not in metadata:
+        metadata = {**metadata, "source_payment": source_payment_state(evidence)}
+        if (
+            fields.get("total", {}).get("status") == "supported"
+            and source_payment_kind(evidence) == "payment"
+        ):
+            metadata["total_kind"] = "paid"
+        result = finance(fields, metadata)
+        return fields, {**saved, **result, "metadata": metadata, "review": bool(result["flags"])}
+    if not saved.get("extraction") or metadata.get("tax_schema") == TAX_SCHEMA:
         return fields, saved
     extraction = Extraction.model_validate(saved["extraction"])
     updated_fields = dict(fields)

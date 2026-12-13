@@ -1,4 +1,3 @@
-import csv
 import io
 import os
 import re
@@ -15,7 +14,19 @@ import pypdfium2 as pdfium
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
 from .config import Settings
-from .evidence import payment_money_line, simplify, source_money_currency, source_payment_kind, tax_entries
+from .evidence import (
+    PAYMENT_HEADING,
+    PAYMENT_NOISE,
+    PAYMENT_SECTION,
+    critical_candidates,
+    good_line,
+    payment_money_line,
+    simplify,
+    source_date,
+    source_money_currency,
+    source_payment_kind,
+    tax_entries,
+)
 
 PDF_LOCK = Lock()  # PDFium must never be entered from two threads.
 MAX_PIXELS = 16_000_000
@@ -131,12 +142,14 @@ def ocr(
     except (OSError, subprocess.SubprocessError):
         return []
     groups: dict[tuple[str, ...], list[dict]] = {}
-    for row in csv.DictReader(io.StringIO(result.stdout.decode(errors="replace")), delimiter="\t"):
-        if row["level"] != "5" or not row["text"] or not row["text"].strip():
+    # TSV text is unquoted. A literal quote in a word must not consume subsequent rows.
+    for row in result.stdout.decode(errors="replace").splitlines()[1:]:
+        cols = row.split("\t", 11)
+        if len(cols) != 12 or cols[0] != "5" or not cols[11].strip():
             continue
-        region = {key: int(row[key]) for key in ("left", "top", "width", "height")}
-        groups.setdefault(tuple(row[k] for k in ("block_num", "par_num", "line_num")), []).append(
-            {"text": row["text"].strip(), "box": region, "score": float(row["conf"])}
+        region = dict(zip(("left", "top", "width", "height"), map(int, cols[6:10]), strict=True))
+        groups.setdefault(tuple(cols[2:5]), []).append(
+            {"text": cols[11].strip(), "box": region, "score": float(cols[10])}
         )
     lines = []
     for words in groups.values():
@@ -240,7 +253,7 @@ def glyph_mask(mask):
     return mask.crop(mask.getbbox()).resize((24, 32)).point(lambda value: 255 if value >= 128 else 0, "1")
 
 
-def rupee_glyph(mask) -> bool:
+def rupee_glyph(mask, *, contextual=False) -> bool:
     glyph = glyph_mask(mask)
     scores = {}
     for char, template in currency_templates():
@@ -248,40 +261,173 @@ def rupee_glyph(mask) -> bool:
         union = ImageChops.logical_or(glyph, template).histogram()[-1]
         scores[char] = max(scores.get(char, 0), overlap / union)
     other = max((score for char, score in scores.items() if char != "₹"), default=1)
-    return scores.get("₹", 0) >= max(0.79, other + 0.12)
+    minimum, margin = (0.68, 0.15) if contextual else (0.79, 0.12)
+    return scores.get("₹", 0) >= max(minimum, other + margin)
+
+
+def wallet_gray(image):
+    gray = ImageOps.grayscale(image)
+    if gray.resize((1, 1)).getpixel((0, 0)) < 128:
+        gray = ImageOps.invert(gray)
+    return ImageOps.autocontrast(gray, cutoff=1)
+
+
+def wallet_ocr(settings, page, region, *, psm, scale=2, left=0, top=0, digits_only=False):
+    if scale != 1:
+        region = region.resize((region.width * scale, region.height * scale), Image.Resampling.LANCZOS)
+    output = io.BytesIO()
+    border = 8 if psm == "7" else 0
+    ImageOps.expand(region, border=border, fill=255).save(output, "PNG")
+    lines = ocr(
+        settings,
+        Page(page.index, output.getvalue(), region.width, region.height, ""),
+        psm=psm,
+        languages="eng",
+        timeout=4,
+        digits_only=digits_only,
+    )
+    for line in lines:
+        x, y, width, height = line["box"]
+        x1, y1 = max(0, x - border), max(0, y - border)
+        x2, y2 = min(region.width, x - border + width), min(region.height, y - border + height)
+        line["box"] = [
+            left + x1 // scale,
+            top + y1 // scale,
+            (x2 + scale - 1) // scale - x1 // scale,
+            (y2 + scale - 1) // scale - y1 // scale,
+        ]
+    return lines
+
+
+def ink_runs(mask, *, vertical=False):
+    # Projection keeps the amount row separate from the icon or menu below it.
+    if vertical:
+        mask = mask.transpose(Image.Transpose.TRANSPOSE)
+    start = None
+    for x in range(mask.width + 1):
+        ink = x < mask.width and mask.crop((x, 0, x + 1, mask.height)).getbbox()
+        if ink and start is None:
+            start = x
+        elif not ink and start is not None:
+            yield start, x
+            start = None
+
+
+def wallet_amount(settings, page, image, label, lines):
+    x, y, width, height = label["box"]
+    # The section starts at the left label. Search its right column, above the next card.
+    left, top = max(x + width + height, page.width * 2 // 3), y
+    right, bottom = page.width - height // 2, min(page.height, y + 5 * height)
+    if right <= left or bottom <= top:
+        return None
+    region = wallet_gray(image.crop((left, top, right, bottom)))
+    ink = ImageOps.invert(region).point(lambda value: 255 if value > 128 else 0)
+    for y1, y2 in ink_runs(ink, vertical=True):
+        if not height * 0.6 <= y2 - y1 <= height * 2.5:
+            continue
+        if any(
+            line["box"][0] < left
+            and abs(line["box"][1] - (top + y1)) <= height // 2
+            and PAYMENT_NOISE.match(simplify(line["text"]))
+            for line in lines
+        ):
+            continue
+        row = ink.crop((0, y1, ink.width, y2))
+        runs = list(ink_runs(row))
+        if len(runs) < 2 or len(runs) > 14:
+            continue
+        x1, glyph_end = runs[0]
+        x2 = runs[-1][1]
+        if not (
+            x2 - x1 <= height * 8 and rupee_glyph(row.crop((x1, 0, glyph_end, row.height)), contextual=True)
+        ):
+            continue
+        digits = region.crop((glyph_end, y1, x2, y2))
+        readings = []
+        scale, cut = (2, 120) if digits.height < 18 else (3, 155)
+        for variant in (digits, digits.point(lambda value, threshold=cut: 255 if value >= threshold else 0)):
+            hits = wallet_ocr(settings, page, variant, psm="7", scale=scale, digits_only=True)
+            if len(hits) == 1 and good_line(hits[0]):
+                claim = payment_money_line("₹ " + hits[0]["text"])
+                if claim:
+                    readings.append((claim, hits[0]))
+        if len(readings) == 2 and readings[0][0] == readings[1][0]:
+            return {
+                "page": page.index,
+                "kind": "ocr",
+                "text": "₹ " + readings[0][1]["text"],
+                "box": [left + x1, top + y1, x2 - x1, y2 - y1],
+                "score": min(hit["score"] for _, hit in readings),
+            }
+    return None
 
 
 def wallet_page_lines(settings, page, lines):
-    if min(page.width, page.height) > 600 or source_payment_kind(lines) != "payment":
+    if source_payment_kind(lines) != "payment":
+        return lines
+    readings = critical_candidates(lines)
+    sections = [
+        line
+        for line in lines
+        if good_line(line)
+        and PAYMENT_SECTION.fullmatch(line["text"])
+        and not PAYMENT_SECTION.fullmatch(line["text"])["value"]
+    ]
+    if not sections and all(readings.get(key) for key in ("merchant", "total", "currency", "date")):
         return lines
     with Image.open(io.BytesIO(page.image)) as image:
-        grayscale = ImageOps.grayscale(image)
-        if grayscale.getextrema()[0] == grayscale.getextrema()[1]:
-            return lines
-        gray = ImageOps.autocontrast(grayscale, cutoff=1)
-        if gray.resize((1, 1)).getpixel((0, 0)) > 112:
-            return lines
-        enlarged = gray.resize((page.width * 2, page.height * 2), Image.Resampling.LANCZOS)
-    output = io.BytesIO()
-    enlarged.save(output, "PNG")
-    expanded_page = Page(page.index, output.getvalue(), enlarged.width, enlarged.height, "")
-    sparse = ocr(settings, expanded_page, psm="11", languages="eng", timeout=4)
-    for line in sparse:
-        line["box"] = [coordinate // 2 for coordinate in line["box"]]
-    if source_payment_kind(sparse) != "payment":
-        return lines
-
-    # Keep the sparse layout when it locates a high-confidence transaction reference missed by block OCR.
-    def has_reference(page_lines):
-        return any(
-            line["score"] >= 65 and re.match(r"^utr\s*:?\s*\d{8,}\b", simplify(line["text"]))
-            for line in page_lines
-        )
-
-    has_payment_amount = any(
-        line["score"] >= 65 and payment_money_line(line["text"].strip()) for line in lines
-    )
-    return sparse if has_reference(sparse) and (not has_reference(lines) or not has_payment_amount) else lines
+        gray = wallet_gray(image)
+        sparse = wallet_ocr(settings, page, gray, psm="11", scale=2 if page.width <= 500 else 1)
+        if source_payment_kind(sparse) == "payment":
+            lines = sparse
+        labels = [
+            line
+            for line in lines
+            if good_line(line)
+            and PAYMENT_SECTION.fullmatch(line["text"])
+            and not PAYMENT_SECTION.fullmatch(line["text"])["value"]
+        ][:4]
+        if labels and not any(good_line(line) and source_date(simplify(line["text"])) for line in lines):
+            first = min(labels, key=lambda line: line["box"][1])
+            _, y, _, height = first["box"]
+            top, bottom = max(0, y - 6 * height), max(0, y - height)
+            if top < bottom:
+                header = wallet_gray(image.crop((0, top, page.width, bottom)))
+                for variant in (header, header.point(lambda value: 255 if value >= 145 else 0)):
+                    hits = wallet_ocr(settings, page, variant, psm="6", top=top)
+                    trusted = [
+                        line
+                        for line in hits
+                        if good_line(line)
+                        and (
+                            PAYMENT_HEADING.match(simplify(line["text"]))
+                            or source_date(simplify(line["text"]))
+                        )
+                    ]
+                    if any(PAYMENT_HEADING.match(simplify(line["text"])) for line in trusted):
+                        lines.extend(trusted)
+                        break
+        for label in labels:
+            if reading := wallet_amount(settings, page, image, label, lines):
+                x, y, width, height = reading["box"]
+                previous = next(
+                    (
+                        line
+                        for line in lines
+                        if abs(line["box"][1] - y) <= height // 2
+                        and abs(line["box"][0] - x) <= width // 2
+                        and line["box"][2] <= width * 2
+                    ),
+                    None,
+                )
+                if previous is None:
+                    lines.append(reading)
+                elif good_line(previous) and payment_money_line(previous["text"]):
+                    if payment_money_line(previous["text"]) != payment_money_line(reading["text"]):
+                        lines.append(reading)
+                else:
+                    previous.update(reading, original_ocr=previous["text"])
+    return sorted(lines, key=lambda line: (line["box"][1], line["box"][0]))
 
 
 def reread_wallet_currency(settings: Settings, page: Page, lines: list[dict], budget: int) -> int:
@@ -360,12 +506,14 @@ def reread_wallet_currency(settings: Settings, page: Page, lines: list[dict], bu
     return len(candidates)
 
 
-def evidence(settings: Settings, pages: list[Page]) -> list[dict]:
+def evidence(settings: Settings, pages: list[Page], *, payment_image: bool = True) -> list[dict]:
     lines = []
     remaining = 2
     wallet_remaining = 2
     for page in pages:
-        page_lines = wallet_page_lines(settings, page, ocr(settings, page))
+        page_lines = ocr(settings, page)
+        if payment_image:
+            page_lines = wallet_page_lines(settings, page, page_lines)
         remaining -= reread_french_tax(settings, page, page_lines, remaining)
         wallet_remaining -= reread_wallet_currency(settings, page, page_lines, wallet_remaining)
         lines.extend(page_lines)

@@ -38,9 +38,11 @@ export function Empty({title, message, action}: {title: string; message: string;
 
 export function Status({row}: {row: Row}) {
   const state = row.job.state;
-  const paymentRecorded = row.payment_evidence === "supported" || row.payment_evidence === "reviewed";
+  const paymentReview = row.inclusion === "payment_held" && row.flags.includes("PAYMENT_PURPOSE_REVIEW");
+  const paymentRecorded = !paymentReview && (row.payment_evidence === "supported" || row.payment_evidence === "reviewed");
   const label = row.inclusion === "excluded" || row.inclusion === "verified" ? statusLabels[row.inclusion] :
     state === "queued" ? "Queued" : state === "retryable" ? "Can retry" : state === "failed" ? "Processing failed" :
+    paymentReview ? "Payment needs review" :
     paymentRecorded ? "Payment evidence · outside spending" : statusLabels[row.inclusion];
   const tone = label === "Verified" ? "good" : label.includes("failed") ? "red" : label === "Processing" || label === "Queued" ? "blue" :
     row.inclusion === "excluded" || row.inclusion === "outside_period" || paymentRecorded ? "neutral" : "warn";

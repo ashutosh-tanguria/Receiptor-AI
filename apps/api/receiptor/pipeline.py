@@ -8,10 +8,10 @@ from langgraph.runtime import Runtime
 
 from .config import Settings
 from .documents import Page, evidence, prepare
-from .evidence import field_status, local_extract, match_fields, unresolved
+from .evidence import field_status, local_extract, match_fields, source_payment_kind, unresolved
 from .finance import finance, supported_metadata
 from .providers import EXTRACT, VERIFY, ProviderPool
-from .schema import Extraction, Verification
+from .schema import CORE, Extraction, Verification, normalize
 
 STAGES = (
     "prepare",
@@ -50,6 +50,7 @@ class State(TypedDict, total=False):
     verified_call: bool
     verification_error: str | None
     strategy: str
+    private_payment: bool
 
 
 def build_graph(
@@ -60,30 +61,57 @@ def build_graph(
         runtime.context.pages = prepare(runtime.context.raw, state["mime"])
         return {}
 
-    def ocr_node(_, runtime: Runtime[DocumentRuntime]):
+    def ocr_node(state: State, runtime: Runtime[DocumentRuntime]):
         progress("ocr_evidence")
-        return {"lines": evidence(settings, runtime.context.pages)}
+        return {
+            "lines": evidence(
+                settings, runtime.context.pages, payment_image=state["mime"] != "application/pdf"
+            )
+        }
 
     def extract_node(state: State, runtime: Runtime[DocumentRuntime]):
         progress("extract")
         extracted = error = None
+        lines = state["lines"]
+        local = local_extract(lines)
+        payment = source_payment_kind(lines) in ("payment", "history")
         local_only = state.get("demo") or state.get("ocr_only")
+        pages = runtime.context.pages
+        prompt = EXTRACT
+        if payment:
+            # Send only eligible parsed claims for a recognizable payment. Raw text can contain
+            # account identifiers, and an image mask cannot reliably identify all QR/PII regions.
+            safe_lines = [
+                {"page": claim.page, "text": f"{name}: {claim.value}"}
+                for name in CORE
+                if (claim := getattr(local, name)) is not None
+            ]
+            fields = match_fields(local, lines, "ocr")
+            if not unresolved(fields) or not safe_lines or local.document_kind == "history":
+                local_only = True
+            pages, lines = [], safe_lines
+            prompt += "\nThis payment input contains filtered OCR claims only. Leave unlisted values null."
         if not local_only and providers.routes():
             extracted, error = providers.generate(
                 state["workspace"],
                 state["receipt"],
                 Extraction,
-                EXTRACT,
-                runtime.context.pages,
-                state["lines"],
+                prompt,
+                pages,
+                lines,
                 "extract",
             )
         if extracted:
-            return {"extracted": extracted.model_dump(mode="json"), "source": "model", "provider_error": None}
+            return {
+                "extracted": extracted.model_dump(mode="json"),
+                "source": "model",
+                "provider_error": None,
+                "private_payment": payment,
+            }
         if settings.public_mode and not local_only and not error:
             error = "provider_not_configured"
         return {
-            "extracted": local_extract(state["lines"]).model_dump(mode="json"),
+            "extracted": local.model_dump(mode="json"),
             "source": "ocr",
             "provider_error": error,
         }
@@ -112,6 +140,7 @@ def build_graph(
     def route(state: State) -> str:
         if (
             state["source"] == "model"
+            and not state.get("private_payment")
             and not state.get("verified_call")
             and settings.max_verification_attempts
             and state.get("strategy") != "single"
@@ -152,14 +181,19 @@ def build_graph(
         fields = dict(state["fields"], **accepted)
         for name in patch.keys() - accepted.keys():
             current = fields[name]
-            if current["status"] in ("missing", "unsupported", "weak"):
-                readings = list(dict.fromkeys([*current["alternatives"], patch[name].value]))
+            if (
+                current["status"] in ("missing", "unsupported", "weak")
+                and (value := normalize(name, patch[name].value)) is not None
+            ):
+                readings = list(dict.fromkeys([*current["alternatives"], value]))
+                candidates = list(dict.fromkeys([*current.get("ai_candidates", []), value]))
                 fields[name] = {
                     **field_status(reason="Targeted reread did not establish independent evidence"),
                     **{key: current[key] for key in ("quote", "page", "raw_text", "source_kind")},
                     "confidence": "low",
                     "status": "unsupported",
                     "alternatives": readings[:8],
+                    "ai_candidates": candidates[:8],
                 }
         extracted = Extraction.model_validate(state["extracted"]).model_copy(
             update={name: patch[name] for name in accepted}

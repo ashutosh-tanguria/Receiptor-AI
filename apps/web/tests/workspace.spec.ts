@@ -388,6 +388,51 @@ test("manual expense reaches the same ledger and an item split preserves the inv
   await expect(page.getByRole("button",{name:"View verified spending proof"}).locator("strong")).toHaveText("INR 120.00");
 });
 
+test("payment purpose confirmation adds a source-backed payment once", async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/");
+  await page.getByRole("button", {name:"Start workspace", exact:true}).click();
+  await page.getByRole("button", {name:"Upload receipts"}).click();
+  await page.locator("#receipt-input").setInputFiles(resolve(process.cwd(), "../../fixtures/payment_screenshot_synthetic.jpg"));
+  const payment = page.getByRole("row").filter({hasText:"payment_screenshot_synthetic.jpg"});
+  await expect(payment.getByText("Payment needs review", {exact:true})).toBeVisible({timeout:75_000});
+  await payment.getByRole("button", {name:/payment_screenshot_synthetic.jpg/}).first().click();
+  await expect(page.getByLabel("Payee", {exact:true})).toHaveValue("Alder Books");
+  await expect(page.getByLabel("Transaction amount", {exact:true})).toHaveValue("240");
+  await expect(page.getByText("Confirm the payment purpose", {exact:true})).toBeVisible();
+  await expect(page.getByText("Not applicable", {exact:true})).toBeVisible();
+  await expect(page.getByLabel("Subtotal", {exact:true})).toHaveCount(0);
+  await page.getByLabel("Payment purpose", {exact:true}).selectOption("merchant_expense");
+  await page.getByRole("button", {name:"Save changes", exact:true}).click();
+  await expect(page.getByText("Payment confirmed and included in verified spending.")).toBeVisible();
+  await expect(page.getByText("Confirm the payment purpose", {exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button", {name:"Save changes", exact:true})).toBeDisabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth)).toBeTruthy();
+
+  // Inject an unconfirmed AI reading into the detail response to exercise candidate selection
+  // without paying for a model call or treating the simulated reading as source evidence.
+  const apiBase = process.env.RECEIPTOR_TEST_API_URL ?? "http://localhost:8000";
+  const detailPattern = `${apiBase}/api/receipts/*`;
+  await page.route(detailPattern, async route => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({response, json:{...data, fields:{...data.fields, merchant:{
+      ...data.fields.merchant, value:null, status:"unsupported", source_kind:"model",
+      alternatives:["Alder Books"], ai_candidates:["Alder Books"],
+    }}}});
+  });
+  await page.getByRole("button", {name:"Open menu"}).click();
+  await page.getByRole("button", {name:"Inbox", exact:true}).click();
+  await payment.getByRole("button", {name:/payment_screenshot_synthetic.jpg/}).first().click();
+  await expect(page.getByLabel("Payee", {exact:true})).toHaveValue("");
+  await page.getByRole("button", {name:"Use Alder Books · AI suggestion", exact:true}).click();
+  await expect(page.getByLabel("Payee", {exact:true})).toHaveValue("Alder Books");
+  await page.unroute(detailPattern);
+  await page.getByRole("button", {name:"Save changes", exact:true}).click();
+  await expect(page.locator(".field-merchant")).toContainText("User confirmed");
+});
+
 test("Telegram preferences persist and receipt links open the authorized studio", async ({page}) => {
   test.skip(!process.env.RECEIPTOR_TEST_TELEGRAM, "Uses the local API with Telegram settings configured");
   await page.setViewportSize({width: 390, height: 844});
@@ -397,6 +442,17 @@ test("Telegram preferences persist and receipt links open the authorized studio"
   await expect(page.getByRole("heading", {name:"Telegram notifications"})).toBeVisible();
   await expect(page.getByLabel("Processing started")).toHaveCount(0);
   await expect(page.getByLabel("Upload acknowledgements")).toHaveCount(0);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({width, height: 844});
+    const aligned = await page.locator(".notification-options > .check-label").evaluateAll(labels =>
+      labels.every(label => {
+        const box = label.querySelector("input")!.getBoundingClientRect();
+        const copy = label.querySelector("span")!.getBoundingClientRect();
+        return box.right <= copy.left && copy.right <= label.getBoundingClientRect().right + 1;
+      }));
+    expect(aligned).toBeTruthy();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth)).toBeTruthy();
+  }
   await page.getByLabel("Processing failures").uncheck();
   await page.getByLabel("Spending summary").selectOption("weekly");
   await page.getByLabel("Time zone").fill("Asia/Kolkata");
@@ -443,7 +499,7 @@ test("mobile wallet review enters verified spending once and previews the accoun
   await page.getByLabel("Payment status").selectOption("successful");
   await page.getByLabel("Payment purpose").selectOption("merchant_expense");
   await page.getByRole("button", {name:"Save changes"}).click();
-  await expect(page.getByText("Corrections saved.")).toBeVisible();
+  await expect(page.getByText("Payment confirmed and included in verified spending.")).toBeVisible();
   await expect(page.getByRole("button", {name:"Save changes"})).toBeDisabled();
   await expect(page.locator(".studio-indicators")).toContainText("Verified");
   await page.getByRole("button", {name:"Open menu"}).click();
