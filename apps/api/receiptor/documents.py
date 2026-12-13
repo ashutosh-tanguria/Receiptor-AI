@@ -1,4 +1,5 @@
 import io
+import math
 import os
 import re
 import shutil
@@ -6,26 +7,33 @@ import subprocess
 from contextlib import closing
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import pairwise
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
 import pypdfium2 as pdfium
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, UnidentifiedImageError
 
 from .config import Settings
 from .evidence import (
+    LABELS,
+    PAYMENT_AMOUNT_TITLE,
     PAYMENT_HEADING,
     PAYMENT_NOISE,
     PAYMENT_SECTION,
+    TAX_LABEL,
     critical_candidates,
     good_line,
+    local_extract,
+    match_fields,
     payment_money_line,
     simplify,
     source_date,
     source_money_currency,
     source_payment_kind,
     tax_entries,
+    unresolved,
 )
 
 PDF_LOCK = Lock()  # PDFium must never be entered from two threads.
@@ -478,10 +486,11 @@ def reread_wallet_currency(settings: Settings, page: Page, lines: list[dict], bu
                 digits = digits.resize((digits.width * 2, digits.height * 2), Image.Resampling.LANCZOS)
             digits = ImageOps.expand(digits, border=6, fill=255)
             readings = []
-            for variant in (
-                digits,
-                ImageOps.autocontrast(digits).point(lambda value: 255 if value >= 155 else 0),
-            ):
+            normalized = ImageOps.autocontrast(digits)
+            # Once the glyph is identified, compare two contrast thresholds
+            # on the digit crop. Both readings must meet the OCR floor.
+            for threshold in (120, 155):
+                variant = normalized.point(lambda value, cut=threshold: 255 if value >= cut else 0)
                 output = io.BytesIO()
                 variant.save(output, "PNG")
                 hits = ocr(
@@ -506,23 +515,192 @@ def reread_wallet_currency(settings: Settings, page: Page, lines: list[dict], bu
     return len(candidates)
 
 
+def join_amount_columns(lines: list[dict]) -> list[dict]:
+    """Join an eligible printed label to a unique amount on the same OCR row."""
+    amounts = [
+        line
+        for line in lines
+        if line.get("box") and good_line(line) and payment_money_line(f"Amount: {line['text']}")
+    ]
+    joined = []
+    used = set()
+    for label in lines:
+        text = simplify(label["text"]).rstrip(" :=.")
+        tax = TAX_LABEL.match(text)
+        is_label = (
+            any(
+                (match := re.match(pattern, text)) and match.end() == len(text) for pattern in LABELS.values()
+            )
+            or re.fullmatch(PAYMENT_AMOUNT_TITLE, text)
+            or tax
+            and re.fullmatch(r"\s*\(?\d*(?:[.,]\d+)?\s*%?\)?", text[tax.end() :])
+        )
+        if not (is_label and label.get("box") and good_line(label)):
+            continue
+        x, y, w, h = label["box"]
+        aligned = [
+            line
+            for line in amounts
+            if line["page"] == label["page"]
+            and id(line) not in used
+            and x + w <= line["box"][0] <= x + w + h * 38
+            and abs(y + h / 2 - line["box"][1] - line["box"][3] / 2) <= h * 0.45
+        ]
+        if len(aligned) != 1:
+            continue
+        amount = aligned[0]
+        ax, ay, aw, ah = amount["box"]
+        top = min(y, ay)
+        joined.append(
+            {
+                **label,
+                "text": f"{label['text']} {amount['text']}",
+                "score": min(label["score"], amount["score"]),
+                "box": [x, top, ax + aw - x, max(y + h, ay + ah) - top],
+            }
+        )
+        used.update((id(label), id(amount)))
+    return sorted(
+        [line for line in lines if id(line) not in used] + joined,
+        key=lambda line: (
+            line["page"],
+            line["box"][1],
+            line["box"][0],
+        ),
+    )
+
+
+def recovery_angle(gray: Image.Image) -> int:
+    """Estimate small camera tilt using the concentration of ink in text rows."""
+    probe = gray.copy()
+    probe.thumbnail((340, 340))
+    mask = probe.point(lambda value: 255 if value < 135 else 0)
+    scores = {}
+    for angle in (0, -3, 3, -6, 6, -9, 9, -12, 12):
+        rotated = mask.rotate(angle, expand=True)
+        pixels = rotated.tobytes()
+        counts = [sum(pixels[i : i + rotated.width]) for i in range(0, len(pixels), rotated.width)]
+        scores[angle] = sum((b - a) ** 2 for a, b in pairwise(counts))
+    best = max(scores, key=scores.get)
+    return best if scores[best] > scores[0] * 1.25 else 0
+
+
+def recovered_page(settings: Settings, page: Page, lines: list[dict]) -> list[dict]:
+    with Image.open(io.BytesIO(page.image)) as image:
+        gray = wallet_gray(image)
+    # A blurred local background removes uneven lighting before sharpening.
+    background = gray.filter(ImageFilter.GaussianBlur(max(8, min(gray.size) // 30)))
+    shadows = ImageChops.subtract(background, gray).point(lambda value: max(0, value - 18))
+    gray = ImageOps.invert(ImageOps.autocontrast(shadows, ignore=0))
+    angle = recovery_angle(gray)
+    if not angle:
+        gray = gray.filter(ImageFilter.UnsharpMask(radius=1.2, percent=115, threshold=3))
+    rotated = gray.rotate(angle, Image.Resampling.BICUBIC, expand=True, fillcolor=255)
+    scale = min(2.5, 1850 / max(rotated.size))
+    image = rotated.resize(tuple(round(n * scale) for n in rotated.size), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    image.save(buf, "PNG")
+    sparse = not angle and (len(lines) < 6 or page.height > page.width * 1.8)
+    found = ocr(settings, Page(page.index, buf.getvalue(), *image.size, ""), psm="11" if sparse else "6")
+    found = join_amount_columns(found)
+    cosine, sine = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    for line in found:
+        x, y, w, h = line["box"]
+        corners = []
+        for px, py in ((x, y), (x + w, y), (x, y + h), (x + w, y + h)):
+            dx = px * rotated.width / image.width - rotated.width / 2
+            dy = py * rotated.height / image.height - rotated.height / 2
+            corners.append(
+                (page.width / 2 + dx * cosine - dy * sine, page.height / 2 + dx * sine + dy * cosine)
+            )
+        left = max(0, math.floor(min(p[0] for p in corners)))
+        right = min(page.width, math.ceil(max(p[0] for p in corners)))
+        top = max(0, math.floor(min(p[1] for p in corners)))
+        bottom = min(page.height, math.ceil(max(p[1] for p in corners)))
+        line["box"] = [left, top, right - left, bottom - top]
+    return [line for line in found if min(line["box"][2:]) > 0]
+
+
+def ocr_coverage(lines, *, payment=None):
+    # IDs are assigned to retained evidence below. Coverage only uses the status.
+    candidates = [dict(line, id=str(index)) for index, line in enumerate(lines)]
+    extracted = local_extract(candidates)
+    fields = match_fields(extracted, candidates, "ocr")
+    missing = set(unresolved(fields))
+    if payment or extracted.document_kind in ("payment", "history"):
+        tax = set()
+    else:
+        tax = {
+            (entry["label"], entry["rate"], entry["amount"])
+            for entry in tax_entries(candidates, source_money_currency(candidates))
+            if entry["status"] == "supported"
+        }
+    return fields, missing, tax
+
+
 def evidence(settings: Settings, pages: list[Page], *, payment_image: bool = True) -> list[dict]:
     lines = []
     remaining = 2
     wallet_remaining = 2
+    recovery_remaining = 2
     for page in pages:
         page_lines = ocr(settings, page)
         if payment_image:
             page_lines = wallet_page_lines(settings, page, page_lines)
+        page_lines = join_amount_columns(page_lines)
         remaining -= reread_french_tax(settings, page, page_lines, remaining)
         wallet_remaining -= reread_wallet_currency(settings, page, page_lines, wallet_remaining)
-        lines.extend(page_lines)
-        if page.text:
-            lines.extend(
-                {"page": page.index, "kind": "pdf_text", "text": line.strip(), "box": None}
-                for line in page.text.splitlines()[:300]
-                if line.strip()
+        native = [
+            {"page": page.index, "kind": "pdf_text", "text": line.strip(), "box": None}
+            for line in page.text.splitlines()[:300]
+            if line.strip()
+        ]
+        payment = source_payment_kind(page_lines + native)
+        if recovery_remaining and payment not in ("payment", "history"):
+            fields, missing, tax = ocr_coverage(page_lines + native)
+            tax_incomplete = any(
+                entry["status"] != "supported"
+                for entry in tax_entries(page_lines + native, source_money_currency(page_lines + native))
             )
+            if missing or tax_incomplete:
+                recovery_remaining -= 1
+                restored = recovered_page(settings, page, page_lines)
+                restored_kind = source_payment_kind(restored + native)
+                if payment_image and restored_kind == "payment":
+                    restored = wallet_page_lines(settings, page, restored)
+                    wallet_remaining -= reread_wallet_currency(settings, page, restored, wallet_remaining)
+                proposed, unresolved_after, new_tax = ocr_coverage(restored + native)
+                # Prefer a coherent pass only if it preserves established labels.
+                # A different legible reading stays visible to the evidence matcher.
+                preserved = fields.keys() - {"category"}
+                disagreements = {
+                    key
+                    for key in preserved
+                    if fields[key]["status"] == "supported"
+                    and proposed[key]["status"] == "supported"
+                    and fields[key]["value"] != proposed[key]["value"]
+                }
+                complete = all(
+                    fields[key]["status"] != "supported" or proposed[key]["status"] == "supported"
+                    for key in preserved
+                )
+                if (
+                    not disagreements
+                    and complete
+                    and tax <= new_tax
+                    and (
+                        unresolved_after < missing
+                        or new_tax > tax
+                        or payment is None
+                        and restored_kind in ("payment", "history")
+                    )
+                ):
+                    page_lines = restored
+                elif disagreements & {"total", "date", "currency"}:
+                    refs = {proposed[key]["evidence_ref"] for key in disagreements - {"merchant"}}
+                    page_lines.extend(line for i, line in enumerate(restored) if str(i) in refs)
+        lines.extend(page_lines)
+        lines.extend(native)
     return [dict(line, id=str(uuid4()), text=line["text"][:400]) for line in lines]
 
 

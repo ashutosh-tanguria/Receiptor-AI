@@ -262,13 +262,14 @@ def test_conditionally_rereads_once_and_requires_independent_evidence(monkeypatc
             return (self.checked if schema is Verification else self.initial), None
 
     scenarios = [
-        (clean, Verification(), ["extract"], "50.00", False),
+        (clean, Verification(), [], "50.00", False, None),
         (
             clean.model_copy(update={"total": None}),
             Verification(total=Claim(value="50.00")),
             ["extract", "verify"],
             "50.00",
             False,
+            "selective",
         ),
         (
             clean.model_copy(update={"total": Claim(value="999.00")}),
@@ -276,13 +277,14 @@ def test_conditionally_rereads_once_and_requires_independent_evidence(monkeypatc
             ["extract", "verify"],
             None,
             True,
+            "selective",
         ),
     ]
-    for initial, checked, calls, total, review in scenarios:
+    for initial, checked, calls, total, review, strategy in scenarios:
         pool = StubPool(initial, checked)
         graph = pipeline.build_graph(Settings(_env_file=None), pool, lambda _: None, lambda _: None)
         result = graph.invoke(
-            {"mime": "image/png", "workspace": "test", "receipt": "test"},
+            {"mime": "image/png", "workspace": "test", "receipt": "test", "strategy": strategy},
             context=pipeline.DocumentRuntime(b""),
         )
         json.dumps(result)

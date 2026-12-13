@@ -11,7 +11,7 @@ MONEY_DIGITS = (
 )
 AMOUNT = re.compile(rf"(?<![\w\d.,])(?:\(\s*{MONEY_DIGITS}\s*\)|(?:[-−]\s*)?{MONEY_DIGITS})(?![\d.,])")
 LABELS = {
-    "total": r"^(?:(?:grand|invoice|refund|order|receipt|receipt\s+grand|amount)\s+total|"
+    "total": r"^(?:grand\s+total|(?:invoice|refund|order|receipt|receipt\s+grand|amount)\s+total|"
     r"total(?:\s+(?:ttc|general|général))?)(?=\s|[:=₹€£$]|$)|^税込\s*合計|^合計|^कुल",
     "subtotal": r"^(?:sub[ -]?total|sous[ -]?total|net amount|taxable (?:value|amount))(?=\s|[:=]|$)",
     "discount": r"^(?:discount(?: amount)?|remise)(?=\s|:|$)",
@@ -20,7 +20,10 @@ LABELS = {
     "shipping": r"^(?:shipping|delivery (?:fee|charge)|handling fee)(?=\s|:|$)",
     "rounding": r"^(?:round(?:ing)?(?: adjustment|[ -]off)?)(?=\s|:|$)",
 }
-DATE_LABEL = r"^(?:date(?:\s+(?:of purchase|d'achat))?|invoice date|日\s*付|तारीख)(?=\s|:|\d|$)"
+DATE_LABEL = r"^(?:date(?:\s+(?:of purchase|d'achat))?|(?:invoice|bill|receipt|purchase) date|issued on|日\s*付|तारीख)(?=\s|:|\d|$)"
+MERCHANT_LABEL = re.compile(
+    r"^(?:merchant|seller|sold by|supplier|vendor)\s*[:=]\s*(.{3,160})$", re.IGNORECASE
+)
 INVOICE = (
     r"^(?:invoice(?:\s+(?:number|no\.?|#))?|facture|credit note|領\s*収\s*書)\s*[:#]?\s*([\w-]*\d[\w-]*)"
 )
@@ -54,10 +57,11 @@ ITEM = re.compile(r"^(.{1,100}?)\s*[x×]\s*([\d.,]+)\s*@\s*([\d.,]+)\s*=\s*([\d.
 PAYMENT_HEADING = re.compile(
     r"^(?:[^\s]{1,3}\s+)?(?:payment|transaction|upi transfer|bank transfer|transfer) "
     r"(?:confirmation|successful|succeeded|completed|failed|pending|declined|reversed)\b"
-    r"|^(?:paid|sent|received) successfully\b"
+    r"|^(?:paid|sent|received) successfully\b|^(?:money )?(?:paid|sent|received) "
+    r"(?:to|from)\b.+\bsuccessfully[.!]?$"
 )
 PAYMENT_SECTION = re.compile(
-    r"^(?P<label>paid to|sent to|received from|payee|merchant|debited from|credited to)"
+    r"^(?P<label>(?:payment |money )?(?:paid to|sent to|received from)|payee|merchant|debited from|credited to)"
     r"(?:\s*[:=]\s*|\s+|$)(?P<value>.*)$",
     re.IGNORECASE,
 )
@@ -70,6 +74,10 @@ PAYMENT_NOISE = re.compile(
 PAYMENT_AMOUNT_SUFFIX = re.compile(
     rf"(?<![\w@])(?:₹|€|£|rs\.?|[a-z]{{3}})\s*{MONEY_DIGITS}\s*$",
     re.IGNORECASE,
+)
+PAYMENT_REFERENCE_LABEL = re.compile(
+    r"^(?:(?:phonepe|google pay|paytm|bhim|bank|upi)\s+)?(?:transaction (?:id|reference|no\.?)|"
+    r"upi (?:ref(?:erence)?|id)|utr|rrn|reference(?: (?:number|no\.?))?)\b"
 )
 HISTORY_HEADING = re.compile(r"^(?:payment|transaction) history\b")
 HISTORY_ROW = re.compile(r"\b(?:debit|credit)[^a-z]{1,6}(?:success(?:ful)?|failed|pending)\b")
@@ -244,6 +252,7 @@ def source_date(text: str) -> str | None:
 
 
 def payment_counterparty(value: str) -> str | None:
+    value = re.sub(r"\s+successfully[.!]?$", "", value, flags=re.IGNORECASE)
     suffix = payment_amount_suffix(value)
     name = suffix[1] if suffix else value.strip()
     if (
@@ -261,7 +270,7 @@ def payment_counterparty(value: str) -> str | None:
 
 
 def payment_names(lines):
-    for label in lines:
+    for index, label in enumerate(lines):
         if not good_line(label):
             continue
         section = PAYMENT_SECTION.match(label["text"].strip())
@@ -271,30 +280,48 @@ def payment_names(lines):
             if name := payment_counterparty(section["value"]):
                 yield name, label
         elif label.get("box"):
-            x, y, _, height = label["box"]
+            x, y, width, height = label["box"]
             choices = [
                 (line, name)
                 for line in lines
                 if good_line(line)
                 and line.get("box")
                 and line["page"] == label["page"]
-                and x - height <= line["box"][0] <= x + height * 7
-                and y + height // 2 < line["box"][1] <= y + height * 5
+                and x - height <= line["box"][0] <= x + width + height * 7
+                and (
+                    y + height // 2 < line["box"][1] <= y + height * 5
+                    or abs(y - line["box"][1]) <= height // 2
+                    and line["box"][0] >= x + width
+                )
                 and not PAYMENT_SECTION.match(line["text"].strip())
                 and (name := payment_counterparty(line["text"].strip()))
             ]
             if choices:
                 line, name = min(choices, key=lambda item: item[0]["box"][1])
                 yield name, line
+        else:
+            following = lines[index + 1] if index + 1 < len(lines) else None
+            if (
+                following
+                and following["page"] == label["page"]
+                and good_line(following)
+                and (name := payment_counterparty(following["text"].strip()))
+            ):
+                yield name, following
 
 
 def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
     found = defaultdict(list)
-    if source_payment_kind(lines) == "payment":
+    kind = source_payment_kind(lines)
+    if kind == "history":
+        return found  # Multi-transaction dates and amounts belong to individual payment rows.
+    if kind == "payment":
         for line in lines:
             text = simplify(line["text"])
             if re.match(
-                r"^(?:(?:date|payment date|transaction date|transfer date)\b|(?:paid on |on )?\d)", text
+                r"^(?:(?:date|payment date|transaction date|transfer date)\b|(?:paid on |on |at )?\d|"
+                r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z.]*\s+\d)",
+                text,
             ) and (day := source_date(text)):
                 found["date"].append((day, line))
             if re.match(r"^(?:currency|devise)\s*[:=]?", text) and (code := money_currency(text)):
@@ -338,6 +365,18 @@ def critical_candidates(lines: list[dict]) -> dict[str, list[tuple[str, dict]]]:
         invoice = re.search(INVOICE, line["text"], re.IGNORECASE)
         if invoice:
             found["invoice_number"].append((invoice[1], line))
+        if line["page"] == 1 and (seller := MERCHANT_LABEL.match(line["text"])):
+            found["merchant"].append((seller[1], line))
+    if not found.get("date"):
+        # A standalone date near the start can be a register header. Dates in
+        # due dates, delivery terms, and product descriptions are ineligible.
+        header = [line for line in lines if line["page"] == 1 and good_line(line)][:8]
+        for line in header:
+            text = simplify(line["text"])
+            if re.fullmatch(r"[\d /.,年月日-]+|(?:\d{1,2} [a-zéû.]+|[a-zéû.]+ \d{1,2}),? \d{4}", text) and (
+                day := source_date(text)
+            ):
+                found["date"].append((day, line))
     entries = tax_entries(lines, currency)
     aggregates = [entry for entry in entries if entry["aggregate"] and entry["status"] == "supported"]
     general = [entry for entry in aggregates if entry["label"] == "tax"]
@@ -387,16 +426,8 @@ def source_payment_kind(lines: list[dict]) -> str | None:
     ):
         return "order_confirmation"
     payment_heading = any(PAYMENT_HEADING.match(line) for line in text)
-    reference = any(
-        re.match(r"^(?:upi transaction id|utr|transaction id|reference(?: number)?)\b", line) for line in text
-    )
-    transfer = any(
-        re.match(
-            r"^(?:paid to|received from|sent to|credit(?:ed)?|debit(?:ed)?|payment (?:successful|failed|pending))\b",
-            line,
-        )
-        for line in text
-    )
+    reference = any(PAYMENT_REFERENCE_LABEL.match(line) for line in text)
+    transfer = any(PAYMENT_SECTION.match(line) for line in text)
     invoice = any(re.match(r"^(?:tax invoice|invoice (?:no|number)|gstin|subtotal)\b", line) for line in text)
     refund_notice = any(
         re.match(r"^refund (?:confirmation|processed|credited|received|successful|completed)\b", line)
@@ -413,7 +444,11 @@ def source_payment_kind(lines: list[dict]) -> str | None:
         or refund_notice
         or reference
         and transfer
-        or transfer_heading
+        or (
+            transfer_heading
+            or transfer
+            and any(re.match(r"^(?:payment|transaction|upi) details\b", line) for line in text)
+        )
         and any(payment_money_line(line) for line in text)
     ):
         return "payment"
@@ -449,6 +484,14 @@ def payment_direction(text: str) -> str:
 
 
 def payment_state_lines(lines: list[dict]):
+    account_labels = ("debited from", "credited to")
+    counterparty_direction = any(
+        good_line(line)
+        and (section := PAYMENT_SECTION.match(simplify(line["text"])))
+        and section["label"] not in account_labels
+        and payment_direction(section["label"]) != "unknown"
+        for line in lines
+    )
     for line in lines:
         if not good_line(line):
             continue
@@ -458,7 +501,8 @@ def payment_state_lines(lines: list[dict]):
         ):
             yield "status", payment_status(text), line
         if section := PAYMENT_SECTION.match(text):
-            yield "direction", payment_direction(section["label"]), line
+            if not counterparty_direction or section["label"] not in account_labels:
+                yield "direction", payment_direction(section["label"]), line
         elif re.match(
             r"^(?:money |payment |transfer )?(?:received|sent|credited|debited)(?: successfully)?[.!]?$", text
         ) or re.match(r"^(?:paid|received|sent) successfully\b|^refund (?:credited|received)\b", text):
@@ -734,18 +778,26 @@ def local_extract(lines: list[dict]) -> Extraction:
     first_page = [line for line in lines if line["page"] == 1]
     first_page.sort(key=lambda line: line["kind"] != "pdf_text")
     source_kind = source_payment_kind(lines)
-    for line in first_page[:12] if source_kind != "payment" else ():
+    header = first_page[:12] if source_kind not in ("payment", "history") else []
+    for line in sorted(
+        header, key=lambda item: (not bool(MERCHANT_LABEL.match(item["text"])), not good_line(item))
+    ):
         text = simplify(line["text"])
-        if (
-            not re.search(r"receipt|synthetic|invoice|facture|tax invoice|credit note|total|sample\s*-", text)
+        explicit = MERCHANT_LABEL.match(line["text"])
+        if explicit or (
+            not re.search(r"receipt|synthetic|invoice|facture|credit note|\btotal\b|sample\s*-", text)
+            and not re.match(
+                r"^(?:bill to|ship to|customer|buyer|address|gstin|tel\b|phone\b|thank you|currency|devise)\b",
+                text,
+            )
             and not re.search(DATE_LABEL, text)
             and not re.search(r"[:=]|\d{2,}", text)
             and re.search(r"[^\W\d_]", text)
             and len(text) >= 4
         ):
-            raw = line["text"][:180]
+            raw = explicit[1] if explicit else line["text"][:180]
             merchant = re.sub(r"(?<=[一-龯ぁ-んァ-ン])\s+(?=[一-龯ぁ-んァ-ン])", "", raw)
-            claims["merchant"] = Claim(value=merchant, quote=raw, raw_text=raw, page=1)
+            claims["merchant"] = Claim(value=merchant, quote=line["text"][:300], raw_text=raw, page=1)
             break
     text = " ".join(simplify(line["text"]) for line in lines if good_line(line))
     if not text:

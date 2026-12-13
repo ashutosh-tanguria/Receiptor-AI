@@ -177,11 +177,7 @@ def run(args):
                 call for call in snap["usage"] if call["purpose"] == "extract" and call["status"] == "ok"
             ]
             if args.require_live:
-                for required in (jpg, scan, hotel, clean):
-                    check(
-                        any(call["receipt_id"] == required["id"] for call in actual_calls),
-                        f"No successful provider extraction for {required['filename']}",
-                    )
+                check(bool(actual_calls), "No successful live extraction on an input requiring AI fallback")
             user_patch = {"revision": clean["revision"], "changes": {"category": "office", "total": "849.00"}}
             edit_url = f"/api/receipts/{clean['id']}"
             client.patch(edit_url, json=user_patch, headers=auth).raise_for_status()

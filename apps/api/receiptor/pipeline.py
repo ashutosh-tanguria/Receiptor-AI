@@ -78,6 +78,7 @@ def build_graph(
         local_only = state.get("demo") or state.get("ocr_only")
         pages = runtime.context.pages
         prompt = EXTRACT
+        fields = match_fields(local, lines, "ocr")
         if payment:
             # Send only eligible parsed claims for a recognizable payment. Raw text can contain
             # account identifiers, and an image mask cannot reliably identify all QR/PII regions.
@@ -86,11 +87,17 @@ def build_graph(
                 for name in CORE
                 if (claim := getattr(local, name)) is not None
             ]
-            fields = match_fields(local, lines, "ocr")
             if not unresolved(fields) or not safe_lines or local.document_kind == "history":
                 local_only = True
             pages, lines = [], safe_lines
             prompt += "\nThis payment input contains filtered OCR claims only. Leave unlisted values null."
+        elif not local_only and not state.get("strategy"):
+            metadata = supported_metadata(local, fields, lines)
+            validation = finance(fields, metadata)
+            local_only = not validation["flags"] and validation["tax_summary"]["status"] not in (
+                "conflict",
+                "partial",
+            )
         if not local_only and providers.routes():
             extracted, error = providers.generate(
                 state["workspace"],
