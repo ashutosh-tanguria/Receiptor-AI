@@ -1,0 +1,14 @@
+{
+  "mobile_css_fit": true,
+  "counted_filters_and_document_switching": true,
+  "direction_conflict_warning": true,
+  "held_to_verified": true,
+  "assistant_auto_refresh": true,
+  "review_again_and_reprocess": true,
+  "correction_and_original_preserved": true,
+  "unknown_tax_and_subtotal_preserved": true,
+  "one_verified_and_one_excluded": true,
+  "source_access_control": true,
+  "csv_pdf_and_accounting_parity": true,
+  "payment_extraction_ai_calls": 0
+}

@@ -1,0 +1,129 @@
+{
+  "baseline": "32e506c",
+  "release": "74d7250",
+  "tesseract": "5.5.0",
+  "documents": 15,
+  "external_ai_calls": 0,
+  "groups": {
+    "synthetic": {
+      "before": {
+        "correct": 63,
+        "missing": 21,
+        "incorrect": 7,
+        "labels": 91
+      },
+      "after": {
+        "correct": 91,
+        "missing": 0,
+        "incorrect": 0,
+        "labels": 91
+      }
+    },
+    "private_phonepe": {
+      "before": {
+        "correct": 20,
+        "missing": 0,
+        "incorrect": 0,
+        "labels": 20
+      },
+      "after": {
+        "correct": 20,
+        "missing": 0,
+        "incorrect": 0,
+        "labels": 20
+      }
+    }
+  },
+  "per_document": [
+    {
+      "case": "marketplace-final",
+      "before_correct": 3,
+      "after_correct": 3,
+      "labels": 3
+    },
+    {
+      "case": "marketplace-order",
+      "before_correct": 3,
+      "after_correct": 3,
+      "labels": 3
+    },
+    {
+      "case": "wallet-screen",
+      "before_correct": 5,
+      "after_correct": 7,
+      "labels": 7
+    },
+    {
+      "case": "minttransfer-credit-recreated",
+      "before_correct": 7,
+      "after_correct": 7,
+      "labels": 7
+    },
+    {
+      "case": "wallet-cropped",
+      "before_correct": 7,
+      "after_correct": 7,
+      "labels": 7
+    },
+    {
+      "case": "week-history",
+      "before_correct": 14,
+      "after_correct": 14,
+      "labels": 14
+    },
+    {
+      "case": "french-counter",
+      "before_correct": 3,
+      "after_correct": 3,
+      "labels": 3
+    },
+    {
+      "case": "paytm-style",
+      "before_correct": 0,
+      "after_correct": 8,
+      "labels": 8
+    },
+    {
+      "case": "google-pay-style",
+      "before_correct": 5,
+      "after_correct": 8,
+      "labels": 8
+    },
+    {
+      "case": "bhim-style",
+      "before_correct": 0,
+      "after_correct": 8,
+      "labels": 8
+    },
+    {
+      "case": "tilted-small-receipt",
+      "before_correct": 2,
+      "after_correct": 7,
+      "labels": 7
+    },
+    {
+      "case": "scanned-gst-invoice",
+      "before_correct": 7,
+      "after_correct": 9,
+      "labels": 9
+    },
+    {
+      "case": "handwritten-style",
+      "before_correct": 7,
+      "after_correct": 7,
+      "labels": 7
+    },
+    {
+      "case": "private-1",
+      "before_correct": 10,
+      "after_correct": 10,
+      "labels": 10
+    },
+    {
+      "case": "private-2",
+      "before_correct": 10,
+      "after_correct": 10,
+      "labels": 10
+    }
+  ]
+}

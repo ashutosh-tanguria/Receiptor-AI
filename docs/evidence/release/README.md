@@ -1,5 +1,7 @@
 # Local release verification
 
+The December 13 Verification Studio release records the final [redacted OCR comparison](verification-studio-ocr.json) and [hosted deployment and regression checks](../../../BUILD_STATUS.md#verification-studio-release). The two supplied PhonePe photos and their field values stayed local.
+
 December 12, 2026 IST. All document and payment fixtures shown here are synthetic. Mobile and tablet dimensions were emulated in Chromium. Telegram tests use simulated Bot API responses.
 
 ## Browser evidence

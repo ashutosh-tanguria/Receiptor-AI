@@ -4,13 +4,13 @@
 
 **Public app** [Vercel](https://receiptor-ai-xi.vercel.app) and [Render API readiness](https://receiptor-api.onrender.com/ready).
 
-**Engineering revision** [`32e506c`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/32e506c) is pushed to `main` and verified on the existing Vercel and Render services. It includes the payment OCR change [`8ca05fa`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/8ca05fa). [Build status](BUILD_STATUS.md) · [Corrective release smoke](docs/evidence/release/payment-corrective-smoke.json).
+**Engineering revisions** The Render API serves [`02ecaf6`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/02ecaf6). The Vercel app includes frontend follow-up [`6a198d4`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/6a198d4). [Build status](BUILD_STATUS.md) · [OCR comparison](docs/evidence/release/verification-studio-ocr.json) · [Hosted browser checks](docs/evidence/release/verification-studio-hosted-browser.json).
 
 **Deadline** Sunday, December 13, 2026 at 21:00 IST. Target 19:30 IST. Verify registration and keep links accessible through results. [Official event](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026), [Official PS-02](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2), [Official rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules).
 
 ## Requirement checks
 
-The table includes prior hosted acceptance checks. The corrective release repeated the hosted synthetic payment, purpose confirmation, duplicate and export checks. [Earlier full smoke](docs/evidence/release/hosted-final-smoke.json)
+The latest six-file hosted smoke passed all seven workflow checks. It made one successful Gemini Flash Lite fallback call and used real USD and EUR historical rates. The table also includes prior acceptance checks for model-assisted questions and alternate providers. [Latest hosted smoke](docs/evidence/release/verification-studio-hosted-smoke.json) · [Build status](BUILD_STATUS.md)
 
 | Official requirement | Local result | Hosted verification |
 | --- | --- | --- |
@@ -22,9 +22,9 @@ The table includes prior hosted acceptance checks. The corrective release repeat
 | Spending questions and receipt citations | Local and live Gemini question interpretation, deterministic totals and clickable citations passed | Passed with live Gemini |
 | CSV or PDF report | Both formats passed shared snapshot fingerprint and totals checks | Passed |
 
-Verification Studio recovers source-backed PhonePe fields in light and dark mode. For the supplied examples, the only remaining decision was whether the outgoing payment was a merchant expense. Select the purpose and save. Matching invoice evidence enters duplicate review. The studio can reread eligible stored originals and offers unconfirmed AI suggestions for direct selection. Only synthetic payment images are used for hosted checks.
+Verification Studio lists All, Needs Review, Verified and Excluded with counts. Select a document, inspect its source, choose a proposed value or enter a correction, then select **Save & Complete Verification**. Use **Review Again** to edit a verified record and **Reprocess Document** to reread its stored original. Confirmed fields and prior audits are retained. Contradictory payment direction or status is rejected. The two private PhonePe screenshots matched 20/20 checks before and after. Thirteen synthetic layouts improved from 63/91 to 91/91, including synthetic Paytm, Google Pay, BHIM, a degraded receipt and a scanned GST invoice. The handwriting-style layout used transformed type. [Redacted comparison](docs/evidence/release/verification-studio-ocr.json)
 
-Signed Telegram capture and the outcome outbox have simulated end-to-end coverage. Production records show prior Bot API acknowledgements. The release check found zero active pairings. A fresh private-chat test requires pairing the intended workspace first. Claiming an existing guest workspace preserves its pairing. A separate permanent workspace needs its own pairing. Render Free may defer background delivery until it wakes. The demo recording, physical-device QA and submission remain open. [Build status](BUILD_STATUS.md) · [Release evidence](docs/evidence/release/README.md)
+Signed Telegram capture and the outcome outbox have simulated end-to-end coverage. Production recorded a Bot API acknowledgement for review on the active binding, plus an earlier financial delivery. Fresh held-to-verified delivery requires an authorized test workspace paired to the intended chat. Claiming an existing guest workspace preserves its pairing. Render Free may defer background delivery until it wakes. The demo recording, physical-device QA and submission remain open. [Build status](BUILD_STATUS.md) · [Release evidence](docs/evidence/release/README.md)
 
 ## Short description
 

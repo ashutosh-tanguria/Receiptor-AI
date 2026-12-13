@@ -40,7 +40,7 @@ Sources for host constraints and configuration. [Render Free](https://render.com
      --synthetic-only --require-hosted --cleanup
    ```
 
-The smoke uploads a newly generated synthetic JPG, a scanned PDF, a native French PDF, a receipt image, a crop and an exact repeat. It checks live extraction, real historical conversion, access from a second workspace, original download, edit revisions, citations and CSV reconciliation. Run it after cold start and after redeploying. Review desktop and mobile browser flows separately. [Vercel Hobby](https://vercel.com/docs/plans/hobby), [Vercel monorepos](https://vercel.com/docs/monorepos).
+The smoke uploads a newly generated synthetic JPG, a scanned PDF, a native French PDF, a receipt image, a crop and an exact repeat. It checks source-first extraction, at least one successful live AI fallback, real historical conversion, access from a second workspace, original download, edit revisions, citations and CSV reconciliation. Check that Render `/ready` reports the engineering commit and that the linked Vercel deployment succeeded. In a synthetic workspace, test **Save & Complete Verification** and **Reprocess Document**, then verify that the source bytes and single verified contribution persist. Review desktop and mobile browser flows separately. [Vercel Hobby](https://vercel.com/docs/plans/hobby), [Vercel monorepos](https://vercel.com/docs/monorepos).
 
 
 ## Optional capture release checks
