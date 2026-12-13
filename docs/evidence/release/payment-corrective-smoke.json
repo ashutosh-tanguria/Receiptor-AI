@@ -1,0 +1,64 @@
+{
+  "baseline_revision": "a173d7b",
+  "payment_implementation_revision": "8ca05fa",
+  "deployed_revision": "32e506cf50524051a3b0979d23cc0d0fdb405152",
+  "private_local_payment_checks": {
+    "private_images": 2,
+    "supported_core_fields": 8,
+    "transaction_regions": 4,
+    "external_ai_calls": 0,
+    "stored_original_reprocessed": true,
+    "held_before_purpose": true,
+    "confirmed_once": true,
+    "ledger_csv_pdf_accounting_assistant": "passed"
+  },
+  "regression_checks": {
+    "backend_pytest": {
+      "exit_code": 0,
+      "passed": 78
+    },
+    "chromium": {
+      "exit_code": 0,
+      "passed": 10
+    },
+    "ruff_format_and_lint": "passed",
+    "next_lint_typecheck_build": "passed"
+  },
+  "hosted_payment_smoke": {
+    "exit_code": 0,
+    "render_revision": "32e506cf50524051a3b0979d23cc0d0fdb405152",
+    "api_ready_private_storage": true,
+    "web_production_bundle": true,
+    "webhook_rejects_unsigned": true,
+    "telegram_mode_webhook": true,
+    "telegram_preference_persistence": true,
+    "original_bytes_and_authorization": true,
+    "payment_source_fields_and_two_regions": true,
+    "held_before_purpose": true,
+    "purpose_only_and_repeated_save": true,
+    "duplicate_and_export_parity": true,
+    "payment_model_calls": 0
+  },
+  "hosted_anonymous_browser": {
+    "result": "passed",
+    "viewports_px": [
+      390,
+      1440
+    ]
+  },
+  "telegram_read_only": {
+    "authorized_signed_route_in_use": true,
+    "unauthorized_http_status": 401,
+    "retained_updates": 10,
+    "previous_capture_jobs": {
+      "done": 2,
+      "retryable": 1
+    },
+    "previous_bot_api_acknowledgements": {
+      "financial": 1,
+      "review": 2
+    },
+    "active_pairings_at_hosted_check": 0,
+    "new_private_chat_delivery": "pending_owner_pairing_and_test_upload"
+  }
+}

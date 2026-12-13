@@ -4,11 +4,13 @@
 
 **Public app** [Vercel](https://receiptor-ai-xi.vercel.app) and [Render API readiness](https://receiptor-api.onrender.com/ready).
 
-**Engineering revision** [`d0626e1`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/d0626e1) is pushed to `main`. Payment review checkpoint [`96653cc`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/96653cc). Both existing hosts served this release. [Build status](BUILD_STATUS.md) · [Hosted smoke](docs/evidence/release/hosted-final-smoke.json).
+**Engineering revision** [`32e506c`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/32e506c) is pushed to `main` and verified on the existing Vercel and Render services. It includes the payment OCR change [`8ca05fa`](https://github.com/ashutosh-tanguria/Receiptor-AI-EdvinceHack/commit/8ca05fa). [Build status](BUILD_STATUS.md) · [Corrective release smoke](docs/evidence/release/payment-corrective-smoke.json).
 
 **Deadline** Sunday, December 13, 2026 at 21:00 IST. Target 19:30 IST. Verify registration and keep links accessible through results. [Official event](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026), [Official PS-02](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2), [Official rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules).
 
 ## Requirement checks
+
+The table includes prior hosted acceptance checks. The corrective release repeated the hosted synthetic payment, purpose confirmation, duplicate and export checks. [Earlier full smoke](docs/evidence/release/hosted-final-smoke.json)
 
 | Official requirement | Local result | Hosted verification |
 | --- | --- | --- |
@@ -20,7 +22,9 @@
 | Spending questions and receipt citations | Local and live Gemini question interpretation, deterministic totals and clickable citations passed | Passed with live Gemini |
 | CSV or PDF report | Both formats passed shared snapshot fingerprint and totals checks | Passed |
 
-Verification Studio can include a successful outgoing merchant payment after the user checks its purpose and receipt fields. Matching invoice evidence awaits duplicate review. Signed Telegram capture and the final-outcome outbox have simulated coverage. Live delivery requires a receipt from the existing paired private chat. Render Free can defer background work until the next wake-up. Permanent accounts, collaborative groups and business claims require the existing Supabase Auth project settings. Accounting files passed local structural checks. The demo recording, physical-device QA and submission remain open. [Release evidence](docs/evidence/release/README.md)
+Verification Studio recovers source-backed PhonePe fields in light and dark mode. For the supplied examples, the only remaining decision was whether the outgoing payment was a merchant expense. Select the purpose and save. Matching invoice evidence enters duplicate review. The studio can reread eligible stored originals and offers unconfirmed AI suggestions for direct selection. Only synthetic payment images are used for hosted checks.
+
+Signed Telegram capture and the outcome outbox have simulated end-to-end coverage. Production records show prior Bot API acknowledgements. The release check found zero active pairings. A fresh private-chat test requires pairing the intended workspace first. Claiming an existing guest workspace preserves its pairing. A separate permanent workspace needs its own pairing. Render Free may defer background delivery until it wakes. The demo recording, physical-device QA and submission remain open. [Build status](BUILD_STATUS.md) · [Release evidence](docs/evidence/release/README.md)
 
 ## Short description
 
@@ -52,7 +56,7 @@ For a local rehearsal, open [the local app](http://localhost:3000), choose **Try
 - [x] Run the six-file hosted smoke with `--require-hosted`. The production URLs, original download authorization and export consistency passed.
 - [ ] Verify the public project and demo links in a fresh browser profile before submission.
 - [x] Record the paired model evaluation on the synthetic development fixtures.
-- [ ] Send one synthetic receipt as a photo to the existing paired Telegram bot. Confirm that one formatted outcome arrives with receipt and workspace buttons.
-- [ ] Enable email accounts on Render and Vercel using the existing project’s publishable key. Enable Google only if configured. [Account setup](docs/DEPLOYMENT.md#enable-permanent-accounts-on-the-existing-supabase-project)
+- [ ] Pair the intended workspace in Capture. Send the synthetic payment screenshot as a photo, confirm one review message, and classify it as a merchant expense in Verification Studio. Confirm one verified message with receipt and workspace buttons. [Synthetic screenshot](fixtures/payment_screenshot_synthetic.jpg)
+- [ ] Confirm sign-in with the existing permanent account and verify the intended workspace is connected in Capture. [Account setup](docs/DEPLOYMENT.md#enable-permanent-accounts-on-the-existing-supabase-project)
 - [ ] Record and publish the demo video within three minutes.
 - [ ] Submit once through the registered owner account and verify confirmation before the deadline.
