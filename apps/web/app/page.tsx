@@ -445,7 +445,7 @@ function App() {
       if (work) await Promise.all([
         activeReceipt.current === target.id ? loadReceipt(target.id, false) : undefined, refresh(work),
       ]);
-    }, "The stored original is queued for reprocessing.");
+    }, "Reprocessing requested for the stored original.");
   }
   async function showProof(kind: Inclusion) {
     if (!work || !snapshot) return;
