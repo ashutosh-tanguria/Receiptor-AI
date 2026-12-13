@@ -7,9 +7,9 @@ import { Empty, Notice, Spinner, Status } from "./ui";
 
 type Props = {
   focusEvidence?: string;
-  receipt: Receipt | null; rows: Row[]; loading: boolean; error: string; token: string;
+  receipt: Receipt | null; selectedId: string; rows: Row[]; loading: boolean; error: string; token: string;
   open: (id: string) => void; save: (receipt: Receipt, changes: Record<string,string|null>, confirmations: string[], taxComponents: Record<string, TaxEdit>, classification: Record<string, string>) => Promise<boolean>;
-  retry: (id: string) => void; retryFx: (id: string) => void; decide: (receipt: Receipt, candidate: string, action: string) => void; busy: boolean;
+  retry: (id: string) => void; reprocess: (receipt: Receipt) => void; retryFx: (id: string) => void; decide: (receipt: Receipt, candidate: string, action: string) => void; busy: boolean;
 };
 const classificationOptions = {
   document_kind: ["unknown", "receipt", "invoice", "refund", "payment", "history", "order_confirmation", "multiple"],
@@ -119,8 +119,8 @@ function DocumentPane({receipt, token, selected, page, setPage}: {
   </section>;
 }
 
-function FieldRow({name, label, field, draft, checked, selected, onEdit, onConfirm, onEvidence}: {
-  name: string; label: string; field?: Field; draft?: string; checked: boolean; selected: boolean;
+function FieldRow({name, label, field, draft, checked, selected, editable, onEdit, onConfirm, onEvidence}: {
+  name: string; label: string; field?: Field; draft?: string; checked: boolean; selected: boolean; editable: boolean;
   onEdit: (value: string) => void; onConfirm: (checked: boolean) => void; onEvidence: () => void;
 }) {
   const id = `field-${name}`;
@@ -133,8 +133,8 @@ function FieldRow({name, label, field, draft, checked, selected, onEdit, onConfi
     </div>
     <div className="field-input">
       {name === "category" ?
-        <select id={id} value={val} onChange={e => onEdit(e.target.value)}><option value="">Uncategorized</option>{categories.map(choice => <option key={choice}>{choice}</option>)}</select> :
-        <input id={id} value={val} onChange={e => onEdit(e.target.value)} maxLength={name === "currency" ? 3 : 180}
+        <select id={id} value={val} disabled={!editable} onChange={e => onEdit(e.target.value)}><option value="">Uncategorized</option>{categories.map(choice => <option key={choice}>{choice}</option>)}</select> :
+        <input id={id} value={val} readOnly={!editable} onChange={e => onEdit(e.target.value)} maxLength={name === "currency" ? 3 : 180}
           placeholder={name === "date" ? "YYYY-MM-DD" : name === "currency" ? "ISO code" : "Unknown"}
           inputMode={["total", "tax", "subtotal", "discount", "tip", "service_charge", "shipping", "rounding"].includes(name) ? "decimal" : "text"}/>}
       {field?.evidence_ref && <button type="button" className="icon-button evidence-button" aria-label={`Show ${label} evidence`}
@@ -142,7 +142,7 @@ function FieldRow({name, label, field, draft, checked, selected, onEdit, onConfi
     </div>
     {field && <div className="field-meta">
       <span>{field.reasons[0] ?? ""}</span>
-      {val && draft === undefined && field.status !== "confirmed" && <label className="check-label"><input type="checkbox" checked={checked}
+      {editable && val && draft === undefined && field.status !== "confirmed" && <label className="check-label"><input type="checkbox" checked={checked}
         onChange={e => onConfirm(e.target.checked)}/> Confirm</label>}
     </div>}
     {!!field?.alternatives.length && (field.status === "confirmed"
@@ -150,15 +150,15 @@ function FieldRow({name, label, field, draft, checked, selected, onEdit, onConfi
       : <div className="field-alt">
         <p>{field.source_kind === "model" && field.status === "unsupported" ? "Unconfirmed AI suggestions" : "Unconfirmed readings"}</p>
         <div className="inline-actions">{field.alternatives.map(value => <button type="button"
-          key={value} className="button secondary small candidate-reading" aria-pressed={draft === value || checked && field.value === value}
+          key={value} className="button secondary small candidate-reading" disabled={!editable} aria-pressed={draft === value || checked && field.value === value}
           onClick={() => value === field.value ? onConfirm(true) : onEdit(value)}>
           Use {value}{field.ai_candidates?.includes(value) ? " · AI suggestion" : ""}</button>)}</div>
       </div>)}
   </div>;
 }
 
-function FieldsPane({receipt, save, busy, choose, selected, next}: {
-  receipt: Receipt; save: Props["save"]; busy: boolean; choose: (value: string) => void; selected: string; next?: () => void;
+function FieldsPane({receipt, save, busy, choose, selected, editable, next}: {
+  receipt: Receipt; save: Props["save"]; busy: boolean; choose: (value: string) => void; selected: string; editable: boolean; next?: () => void;
 }) {
   const [changes, setChanges] = useState<Record<string, string>>({});
   const [confirm, setConfirm] = useState<Record<string, boolean>>({});
@@ -176,21 +176,30 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
   const current = receipt.classification;
   const draftClass = {...current, ...classification};
   const payment = draftClass.document_kind === "payment";
+  const conflicts = payment ? (["direction", "status"] as const).flatMap(key => {
+    const source = current.source_payment?.[key];
+    return source && draftClass[key] !== source && draftClass[key] !== "unknown"
+      ? [`The original shows payment ${key} as ${optionLabel(source).toLowerCase()}.`] : [];
+  }) : [];
+  if (payment && draftClass.direction === "incoming" && draftClass.purpose === "merchant_expense") {
+    conflicts.push("An incoming payment cannot be a merchant expense.");
+  }
   const classificationPatch = Object.fromEntries(Object.entries(classification).filter(([key, value]) =>
     key === "reference" ? !!value.trim() : value !== current[key as keyof Classification]));
   const pending = Object.keys(classificationPatch).length + submitted.length + checked.length + Object.keys(componentPatch).length;
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (busy || conflicts.length || !editable && pending) return;
     const patch = Object.fromEntries(submitted.map(name => [name, changes[name].trim() || null]));
     const advance = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "next";
-    if (pending && !await save(receipt, patch, checked, componentPatch, classificationPatch)) return;
+    if ((!advance || pending) && !await save(receipt, patch, checked, componentPatch, classificationPatch)) return;
     setChanges({}); setConfirm({}); setTaxEdits({}); setClassification({});
     if (advance) next?.();
   }
   function row(name: string) { return <FieldRow key={name} name={name}
     label={payment && name === "total" ? "Transaction amount" : payment && name === "merchant"
       ? (draftClass.direction === "incoming" ? "Sender" : "Payee") : fieldLabels[name] || name}
-    field={receipt.fields[name]} draft={changes[name]}
+    field={receipt.fields[name]} draft={changes[name]} editable={editable}
     checked={confirm[name] || false} selected={selected === name}
     onEdit={value => setChanges(current => ({...current, [name]: value}))}
     onConfirm={value => setConfirm(current => ({...current, [name]: value}))} onEvidence={() => choose(name)}/>; }
@@ -202,17 +211,18 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
         {(payment ? ["document_kind", "total_kind", "direction", "status", "purpose"] as const :
           ["document_kind", "total_kind"] as const).map(key =>
           <label key={key}><span id={`classification-${key}`}>{classificationLabels[key]}</span>
-            <select aria-labelledby={`classification-${key}`} value={draftClass[key]} disabled={key === "document_kind" && !!current.locked_kind}
+            <select aria-labelledby={`classification-${key}`} value={draftClass[key]} disabled={!editable || key === "document_kind" && !!current.locked_kind}
               onChange={event => setClassification(old => ({...old, [key]: event.target.value}))}>
               {classificationOptions[key].map(value => <option key={value} value={value}>{optionLabel(value)}</option>)}
             </select>
           </label>)}
         {payment && <>
-          <label>Payment method<input maxLength={40} value={draftClass.method} onChange={event => setClassification(old => ({...old, method: event.target.value}))}/></label>
-          <label>Transaction reference or UTR<input maxLength={80} value={classification.reference ?? ""} placeholder={current.masked_reference ?? "Optional"}
+          <label>Payment method<input readOnly={!editable} maxLength={40} value={draftClass.method} onChange={event => setClassification(old => ({...old, method: event.target.value}))}/></label>
+          <label>Transaction reference or UTR<input readOnly={!editable} maxLength={80} value={classification.reference ?? ""} placeholder={current.masked_reference ?? "Optional"}
             onChange={event => setClassification(old => ({...old, reference: event.target.value}))}/></label>
         </>}
       </div>
+      {conflicts.length > 0 && <Notice tone="note">{conflicts.join(" ")} Match the source before saving.</Notice>}
       {payment && receipt.flags.includes("PAYMENT_PURPOSE_REVIEW") &&
         <p className="tax-scope">Choose Merchant expense if this payment was a purchase. Review only the fields marked below.</p>}
       {payment ? <>
@@ -254,7 +264,7 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
             <div className="tax-inputs">
               {(["rate", "amount"] as const).map(key => <label key={key}>
                 {taxLabel(part.label)} {key === "rate" ? "rate (%)" : "amount"}
-                <input inputMode="decimal" value={(taxEdits[part.id] ?? part)[key] ?? ""} placeholder="Unknown"
+                <input inputMode="decimal" readOnly={!editable} value={(taxEdits[part.id] ?? part)[key] ?? ""} placeholder="Unknown"
                   onChange={event => {
                     const value = event.target.value;
                     setTaxEdits(current => ({...current, [part.id]: {...(current[part.id] ?? {amount: part.amount, rate: part.rate}), [key]: value}}));
@@ -272,26 +282,41 @@ function FieldsPane({receipt, save, busy, choose, selected, next}: {
       </details>
       </>}
       <div className="panel-foot edit-foot"><p>{pending ? `${pending} unsaved ${pending === 1 ? "change" : "changes"}` : "Edits are recorded in the receipt history."}</p>
-        <div className="inline-actions"><button className="button primary" disabled={!pending || busy || receipt.job.state === "processing" || receipt.job.state === "queued"}>
-          {busy ? "Saving…" : "Save changes"}</button>
-          {next && <button className="button secondary" value="next" disabled={busy ||
+        <div className="inline-actions"><button className="button primary" disabled={!editable || conflicts.length > 0 || (!pending && !needsReview(receipt)) || busy}>
+          {busy ? "Saving…" : "Save & Complete Verification"}</button>
+          {next && <button className="button secondary" value="next" disabled={busy || conflicts.length > 0 ||
             (pending > 0 && ["queued", "processing"].includes(receipt.job.state))}>
             {pending ? "Save & next" : "Next receipt"} <ArrowRight size={15}/></button>}</div></div>
     </form>
   </section>;
 }
 
-export function Studio({receipt, rows, loading, error, token, open, save, retry, retryFx, decide, busy, focusEvidence}: Props) {
+const studioFilters = {
+  All: () => true,
+  "Needs Review": needsReview,
+  Verified: (row: Row) => row.inclusion === "verified",
+  Excluded: (row: Row) => row.inclusion === "excluded",
+};
+
+export function Studio({receipt, selectedId, rows, loading, error, token, open, save, retry, reprocess, retryFx, decide, busy, focusEvidence}: Props) {
   const [selection, setSelection] = useState<{id:string; field:string; page:number} | null>(null);
   const focus = receipt?.evidence.find(item => item.id === focusEvidence);
   const defaultPage = focus?.page ?? ( receipt?.fields.total?.evidence_ref ? receipt.fields.total.page ?? 1 : 1);
   const page = selection?.id === receipt?.id ? selection?.page ?? defaultPage : defaultPage;
   const initial = focus?.id ?? (receipt?.fields.total?.evidence_ref ? "total" : "");
   const selected = selection?.id === receipt?.id ? selection?.field ?? initial : initial;
-  const [reviewOnly, setReviewOnly] = useState(false);
-  const activeRows = useMemo(() => [...rows].reverse().filter(row => !reviewOnly || needsReview(row)), [rows, reviewOnly]);
-  const nextRow = activeRows[activeRows.findIndex(row => row.id === receipt?.id) + 1];
-  const selectedInQueue = activeRows.some(row => row.id === receipt?.id);
+  const [filter, setFilter] = useState<keyof typeof studioFilters>("All");
+  const [reviewedRevision, setReviewedRevision] = useState<string>();
+  const buckets = useMemo(() => Object.fromEntries(Object.entries(studioFilters).map(([name, include]) =>
+    [name, rows.filter(include).reverse()])) as Record<keyof typeof studioFilters, Row[]>, [rows]);
+  const activeRows = buckets[filter];
+  const focusedRow = rows.find(row => row.id === selectedId);
+  const selectedIndex = activeRows.findIndex(row => row.id === selectedId);
+  const nextRow = selectedIndex >= 0 ? activeRows[selectedIndex + 1] : activeRows[0];
+  const running = receipt && ["queued", "processing"].includes(receipt.job.state);
+  const revisionKey = receipt && `${receipt.id}:${receipt.revision}`;
+  const editable = !!receipt && !running && (receipt.inclusion !== "verified" || needsReview(receipt) ||
+    reviewedRevision === revisionKey);
   function choose(field: string) {
     if (!receipt) return;
     const component = receipt.result.tax_summary?.components.find(part => part.id === field);
@@ -302,14 +327,25 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
   }
   return <div className="stack">
     {rows.length ? <div className="studio-select">
+      <div className="studio-filters" role="group" aria-label="Filter documents">
+        {(Object.keys(buckets) as (keyof typeof studioFilters)[]).map(name =>
+          <button type="button" key={name} className="button secondary small" aria-pressed={filter === name}
+            onClick={() => setFilter(name)}>{name} <span className="counter">{buckets[name].length}</span></button>)}
+      </div>
       <label htmlFor="select-receipt"><FileText size={17}/> Document</label>
-      <select id="select-receipt" value={receipt?.id ?? ""} onChange={e => open(e.target.value)}>
-        <option value="" disabled>Select a receipt</option>{activeRows.map(row => <option value={row.id} key={row.id}>{row.filename}</option>)}
-        {receipt && !selectedInQueue && <option value={receipt.id}>{receipt.filename}</option>}
+      <select id="select-receipt" value={selectedIndex >= 0 ? selectedId : ""} onChange={e => open(e.target.value)}>
+        <option value="" disabled>{activeRows.length ? "Select a document" : "No matching documents"}</option>
+        {activeRows.map(row => <option value={row.id} key={row.id}>{row.filename}</option>)}
       </select>
-      <label className="review-filter"><input type="checkbox" checked={reviewOnly} onChange={event => setReviewOnly(event.target.checked)}/>
-        Review only{reviewOnly ? ` (${activeRows.length})` : ""}</label>
-      {reviewOnly && !activeRows.length && <small>No receipts match the review filter.</small>}
+      <div className="studio-actions">
+        {receipt?.inclusion === "verified" && !editable && <button type="button" className="button secondary small"
+          disabled={!!running || busy} onClick={() => setReviewedRevision(revisionKey ?? undefined)}>
+          <RotateCcw size={14}/> Review Again</button>}
+        {receipt && receipt.source_type !== "manual" && <button type="button" className="button secondary small"
+          disabled={!!running || busy} onClick={() => reprocess(receipt)}>
+          <RotateCcw size={14}/> {running ? "Processing document…" : "Reprocess Document"}</button>}
+      </div>
+      {focusedRow && selectedIndex < 0 && <p className="studio-current">Open document {focusedRow.filename} falls outside this filter.</p>}
     </div> : <Empty title="No receipts to verify" message="Upload a receipt in the inbox to review its fields and original source."/>}
     {error && <Notice>{error}</Notice>}
     {loading && !receipt && <Spinner label="Loading receipt…"/>}
@@ -320,7 +356,12 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
         <div><span>Tax evidence</span><strong>{taxStatus[receipt.result.tax_summary?.status ?? "unknown"]}</strong></div>
         <div><span>Arithmetic reconciliation</span><strong className={`math-${receipt.result.arithmetic}`}>{receipt.result.arithmetic === "not_applicable" ? "Not applicable" : receipt.result.arithmetic?.toUpperCase() ?? "UNAVAILABLE"}</strong></div>
       </div>
-      {!!receipt.flags.length && <Notice tone="note"><strong>Needs review</strong><div className="flag-list">
+      {needsReview(receipt) && <Notice tone="note"><strong>Remaining verification requirements</strong><div className="flag-list">
+        {receipt.inclusion === "possible_duplicate" && <span>Resolve the duplicate decision below.</span>}
+        {receipt.inclusion === "fx_pending" && <span>Historical FX must be available for the chosen reporting currency.</span>}
+        {!receipt.flags.length && ["conflict", "partial"].includes(receipt.tax_evidence) && <span>Review the incomplete or conflicting tax components.</span>}
+        {!receipt.flags.length && receipt.inclusion === "payment_held" && <span>Review the payment readings in Reconciliation.</span>}
+        {!receipt.flags.length && receipt.inclusion === "provisional" && <span>Confirm the extracted fields or reprocess the stored original.</span>}
         {receipt.flags.map(flag => <span key={flag}>{formatFlag(flag)}</span>)}</div></Notice>}
       {receipt.payment_reread_available && <Notice tone="note"><div className="inline-actions">
         <span>Reread the stored original to recover any unresolved payment fields.</span>
@@ -339,7 +380,7 @@ export function Studio({receipt, rows, loading, error, token, open, save, retry,
           )}>Download entry record</button></div>
         </section> : <DocumentPane key={receipt.id} receipt={receipt} token={token} selected={selected} page={page}
           setPage={newPage => setSelection({id: receipt.id, field: selected, page: newPage})}/>}
-        <FieldsPane key={`${receipt.id}:${receipt.revision}`} receipt={receipt} save={save} busy={busy} choose={choose} selected={selected} next={nextRow ? () => open(nextRow.id) : undefined}/>
+        <FieldsPane key={revisionKey} receipt={receipt} save={save} busy={busy} editable={editable} choose={choose} selected={selected} next={nextRow ? () => open(nextRow.id) : undefined}/>
       </div>
       <div>
         <section className="panel"><div className="panel-head"><div><h2>Historical FX</h2><p>Reference rate for reporting</p></div><ArrowLeftRight size={17}/></div>

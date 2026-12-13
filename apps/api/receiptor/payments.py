@@ -30,7 +30,9 @@ from .schema import StrictModel, exponent, number
 MAX_ROWS = 50
 CSV_FIELDS = ("merchant", "date", "amount", "debit", "credit", "currency", "direction", "status", "reference")
 REF = re.compile(
-    r"^(?:ref(?:erence)?(?:\s+(?:number|no\.?))?|(?:upi\s+)?transaction\s+(?:id|ref(?:erence)?(?:\s+(?:id|number|no\.?))?)|utr(?:\s+(?:number|no\.?))?)\s*[:#]?\s*([\w*-]+)$",
+    r"^(?:ref(?:erence)?(?:\s+(?:number|no\.?))?|(?:(?:upi|phonepe|google pay|paytm|bhim|bank)\s+)?"
+    r"transaction\s+(?:id|ref(?:erence)?(?:\s+(?:id|number|no\.?))?)|"
+    r"(?:utr|rrn|upi ref(?:erence)?)(?:\s+(?:id|number|no\.?))?)\s*[:#]?\s*([\w*-]+)$",
     re.IGNORECASE,
 )
 UTR = re.compile(r"^utr(?:\s+(?:number|no\.?))?\s*[:#]?\s*(\d{8,24})(?!\d)", re.IGNORECASE)
@@ -213,11 +215,10 @@ def extract_document(receipt, document, kind):
                 csv_row=None,
             )
         )
-        return [
-            reviewed_payment(
-                record, receipt.fields, receipt.result.get("metadata", {}).get("payment_review", {})
-            )
-        ]
+        metadata = receipt.result.get("metadata", {})
+        if metadata.get("payment_anchor"):
+            record["id"] = metadata["payment_anchor"]
+        return [reviewed_payment(record, receipt.fields, metadata.get("payment_review", {}))]
     if kind != "history":
         return []
     blocks = []
@@ -245,7 +246,14 @@ def reviewed_payment(record, fields, classification):
         )
         if (field := fields.get(name, {})).get("source_kind") == "human"
     }
-    reviewed.update({key: classification[key] for key in ("direction", "status") if key in classification})
+    reviewed.update(
+        {
+            key: classification[key]
+            for key in ("direction", "status")
+            if key in classification
+            and (record[key] == "unknown" or classification[key] in (record[key], "unknown"))
+        }
+    )
     if "reference" in classification:
         masked, digest_key = reference_identity(classification["reference"])
         reviewed.update(reference=masked, reference_key=digest_key)

@@ -33,6 +33,8 @@ const sections = [
   {id: "reports", label: "Reports", icon: ArrowDownToLine, description: "Export the current expense snapshot."},
 ] as const;
 type Section = typeof sections[number]["id"];
+const processingCount = (data?: Snapshot | null) => data?.rows.filter(row =>
+  row.job.state === "queued" || row.job.state === "processing").length ?? 0;
 type Theme = "light" | "dark";
 const noopSubscribe = () => () => {};
 const clientReady = () => true;
@@ -155,13 +157,15 @@ function App() {
   const [modal, setModal] = useState<"settings" | "delete" | "new" | "account" | null>(null);
   const [menu, setMenu] = useState(false);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [selectedReceiptId, setSelectedReceiptId] = useState("");
   const [focusEvidence, setFocusEvidence] = useState<string>();
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState("");
   const [category, setCategory] = useState("");
   const [answerGroup, setAnswerGroup] = useState<string>();
-  const [history, setHistory] = useState<{question:string; answer:Answer}[]>([]);
+  const [history, setHistory] = useState<{question:string; answer:Answer; ledgerFingerprint?: string}[]>([]);
   const activeReceipt = useRef("");
+  const receiptRequest = useRef(0);
   const refreshSequence = useRef(0);
   const sessionGeneration = useRef(0);
   const current = sections.find(item => item.id === section) ?? sections[0];
@@ -232,7 +236,7 @@ function App() {
     return () => { mounted = false; window.clearTimeout(timer); };
   }, [workId, token, refresh]);
 
-  const processing = Boolean(snapshot?.counts.processing);
+  const processing = Boolean(processingCount(snapshot));
   const waitingForFx = Boolean(snapshot?.counts.fx_pending);
   useEffect(() => {
     if (!workId || !token) return;
@@ -252,7 +256,7 @@ function App() {
       inFlight = false;
       failures = data ? 0 : failures + 1;
       schedule(failures ? Math.min(60_000, 3000 * 2 ** Math.min(failures, 5)) :
-        data?.counts.processing ? 2300 : data?.counts.fx_pending ? 10_000 : 45_000);
+        processingCount(data) ? 2300 : data?.counts.fx_pending ? 10_000 : 45_000);
     }
     function visibility() {
       if (document.hidden) window.clearTimeout(timer);
@@ -287,23 +291,26 @@ function App() {
   function go(next: Section) {
     if (section !== next) window.scrollTo(0, 0);
     setSection(next); setMenu(false); setNotice(""); setSuccess("");
-    if (next === "studio" && !receipt && snapshot?.rows.length) {
+    if (next === "studio" && !receipt && !receiptLoading && snapshot?.rows.length) {
       const row = snapshot.rows.find(item => item.inclusion !== "verified") ?? snapshot.rows[0];
       void loadReceipt(row.id, false);
     }
   }
   async function loadReceipt(id: string, navigate = true) {
     if (!work || !id) return;
-    activeReceipt.current = id; setProof(null);
+    const sequence = ++receiptRequest.current;
+    const generation = sessionGeneration.current;
+    const isCurrent = () => sequence === receiptRequest.current && generation === sessionGeneration.current;
+    activeReceipt.current = id; setSelectedReceiptId(id); setProof(null);
     if (navigate) { if (section !== "studio") window.scrollTo(0, 0); setSection("studio"); setMenu(false); setSuccess(""); }
     if (receipt?.id !== id) setReceipt(null);
     setReceiptLoading(true); setReceiptError("");
     try {
       const data = await json<Receipt>(`/api/receipts/${id}`, work.token);
-      if (activeReceipt.current === id) setReceipt(data);
+      if (isCurrent()) setReceipt(data);
       return data;
-    } catch (err) { if (activeReceipt.current === id) setReceiptError(readableError(err)); }
-    finally { if (activeReceipt.current === id) setReceiptLoading(false); }
+    } catch (err) { if (isCurrent()) setReceiptError(readableError(err)); }
+    finally { if (isCurrent()) setReceiptLoading(false); }
   }
   useEffect(() => {
     if (!token) return;
@@ -318,14 +325,16 @@ function App() {
       window.history.replaceState(window.history.state, "", url);
       if (receiptId && /^[a-f0-9-]{36}$/i.test(receiptId)) {
         activeReceipt.current = receiptId;
+        setSelectedReceiptId(receiptId);
+        const sequence = ++receiptRequest.current;
         setSection("studio");
         setReceiptLoading(true);
         json<Receipt>(`/api/receipts/${receiptId}`, token).then(data => {
-          if (active && activeReceipt.current === receiptId) setReceipt(data);
+          if (active && receiptRequest.current === sequence) setReceipt(data);
         }).catch(err => {
-          if (active && activeReceipt.current === receiptId) setReceiptError(readableError(err));
+          if (active && receiptRequest.current === sequence) setReceiptError(readableError(err));
         }).finally(() => {
-          if (active && activeReceipt.current === receiptId) setReceiptLoading(false);
+          if (active && receiptRequest.current === sequence) setReceiptLoading(false);
         });
       } else {
         const destination = sections.find(item => item.id === target);
@@ -341,11 +350,29 @@ function App() {
         latest.fx?.id === receipt.fx?.id) return;
     let live = true;
     const id = receipt.id;
+    const sequence = receiptRequest.current;
     json<Receipt>(`/api/receipts/${id}`, token).then(data => {
-      if (live && activeReceipt.current === id) setReceipt(data);
+      if (live && activeReceipt.current === id && sequence === receiptRequest.current) setReceipt(data);
     }).catch(() => {});
     return () => { live = false; };
   }, [receipt, snapshot, token, section]);
+
+  const latestAnswer = history.at(-1);
+  const fingerprint = snapshot?.fingerprint;
+  useEffect(() => {
+    if (section !== "assistant" || !token || !workId || !fingerprint || !latestAnswer ||
+        latestAnswer.ledgerFingerprint === fingerprint) return;
+    const controller = new AbortController();
+    json<Answer>(`/api/workspaces/${workId}/assistant/query`, token, {
+      method:"POST", signal:controller.signal,
+      body:JSON.stringify({question:latestAnswer.question, local_only:true, refresh_plan:latestAnswer.answer.query_plan}),
+    }).then(answer => {
+      if (controller.signal.aborted) return;
+      setHistory(current => current.at(-1) === latestAnswer
+        ? [...current.slice(0,-1), {...latestAnswer,answer,ledgerFingerprint:fingerprint}] : current);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [section, token, workId, fingerprint, latestAnswer]);
 
   async function upload(files: File[]) {
     if (!work || !files.length || busy) return;
@@ -378,15 +405,19 @@ function App() {
   function saveReceipt(target: Receipt, changes: Record<string,string|null>, confirmations: string[], taxComponents: Record<string, TaxEdit>, classification: Record<string, string>) {
     return mutate(async () => {
       await json(`/api/receipts/${target.id}`, work?.token, {
-        method:"PATCH",body:JSON.stringify({revision:target.revision, changes, confirmations, tax_components: taxComponents, classification}),
+        method:"PATCH",body:JSON.stringify({revision:target.revision, changes, confirmations, tax_components: taxComponents, classification, complete:true}),
       });
       if (work) {
-        const [updated] = await Promise.all([loadReceipt(target.id, false), refresh(work)]);
+        const [updated] = await Promise.all([
+          activeReceipt.current === target.id ? loadReceipt(target.id, false) : undefined, refresh(work),
+        ]);
         setSuccess(updated?.classification.document_kind === "payment"
           ? updated.inclusion === "verified" ? "Payment confirmed and included in verified spending."
             : updated.needs_review ? "Payment saved. Resolve the remaining review items to include it in spending."
             : "Payment saved outside verified spending."
-          : "Corrections saved.");
+          : updated?.needs_review ? "Corrections saved. Resolve the remaining verification requirements."
+            : updated?.inclusion === "verified" ? "Verification complete. Corrections saved."
+            : "Corrections saved.");
       }
     });
   }
@@ -395,14 +426,26 @@ function App() {
       await json(`/api/receipts/${target.id}/duplicate-decision`, work?.token, {
         method:"POST",body:JSON.stringify({revision:target.revision, candidate_id:candidate, action}),
       });
-      if (work) await Promise.all([loadReceipt(target.id, false), refresh(work)]);
+      if (work) await Promise.all([
+        activeReceipt.current === target.id ? loadReceipt(target.id, false) : undefined, refresh(work),
+      ]);
     }, "Duplicate decision saved.");
   }
   function retry(target: string) {
     void mutate(async () => {
       await json(`/api/receipts/${target}/retry`, work?.token, {method:"POST"});
-      if (work) await Promise.all([loadReceipt(target, false), refresh(work)]);
+      if (work) await Promise.all([activeReceipt.current === target ? loadReceipt(target, false) : undefined, refresh(work)]);
     }, "Receipt requeued.");
+  }
+  function reprocess(target: Receipt) {
+    void mutate(async () => {
+      await json(`/api/receipts/${target.id}/reprocess`, work?.token, {
+        method:"POST",body:JSON.stringify({revision:target.revision}),
+      });
+      if (work) await Promise.all([
+        activeReceipt.current === target.id ? loadReceipt(target.id, false) : undefined, refresh(work),
+      ]);
+    }, "The stored original is queued for reprocessing.");
   }
   async function showProof(kind: Inclusion) {
     if (!work || !snapshot) return;
@@ -419,7 +462,7 @@ function App() {
     void mutate(async () => {
       const answer = await json<Answer>(`/api/workspaces/${work.id}/assistant/query`, work.token,
         {method:"POST",body:JSON.stringify({question})});
-      setHistory(current => [...current,{question,answer}]);
+      setHistory(current => [...current,{question,answer,ledgerFingerprint:snapshot?.fingerprint}]);
     });
   }
   function savePreferences(draft: Workspace) {
@@ -466,7 +509,7 @@ function App() {
   const aiDetail = budget?.enabled && (budget.service_limit_reached || budget.used >= budget.cap) ? "Daily AI quota reached" :
     lastExtract ? `Used ${lastExtract.provider}${fallback ? " · OCR fallback also recorded" : ""}` :
     fallback ? "OCR fallback recorded" : undefined;
-  const pending = snapshot?.counts.processing ?? 0;
+  const pending = processingCount(snapshot);
   const open = (id: string, evidence?: string) => {setFocusEvidence(evidence); void loadReceipt(id);};
   const drill = (point: Point, context: string) => {
     if (snapshot && point.receipt_ids.length) setDrilldown({point, context, fingerprint: snapshot.fingerprint});
@@ -514,8 +557,8 @@ function App() {
             await refresh(work);
           }, "Manual expense saved.")} rows={snapshot.rows} upload={files => void upload(files)} busy={busy} demo={work.demo} outcomes={outcomes} open={open}/> :
           section === "business" && accountWorkspace(work) ? <Businesses key={work.id} workspace={work} rows={snapshot.rows}/> :
-          section === "studio" ? <Studio focusEvidence={focusEvidence} receipt={receipt} rows={snapshot.rows} loading={receiptLoading} error={receiptError} token={work.token}
-            open={open} save={saveReceipt} retry={retry}
+          section === "studio" ? <Studio focusEvidence={focusEvidence} receipt={receipt} selectedId={selectedReceiptId} rows={snapshot.rows} loading={receiptLoading} error={receiptError} token={work.token}
+            open={open} save={saveReceipt} retry={retry} reprocess={reprocess}
             retryFx={id => void mutate(() => json(`/api/receipts/${id}/retry-fx`, work.token, {method:"POST"}), "Historical FX retry scheduled.")}
             decide={decide} busy={busy}/> :
           section === "reconciliation" ? <Reconciliation key={work.id} workspace={work} fingerprint={`${snapshot.fingerprint}:${snapshot.reconciliation_summary?.unmatched}:${snapshot.reconciliation_summary?.held}`} open={open} updated={() => void refresh(work)}/> :

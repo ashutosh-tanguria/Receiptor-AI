@@ -180,10 +180,21 @@ def payment_classification(metadata):
     return {**metadata.get("source_payment", {}), **metadata.get("payment_review", {})}
 
 
+def payment_conflicts(metadata):
+    source = metadata.get("source_payment", {})
+    review = metadata.get("payment_review", {})
+    return [
+        field
+        for field in ("direction", "status")
+        if source.get(field) and review.get(field) not in (None, "unknown", source[field])
+    ]
+
+
 def merchant_payment(metadata):
     review = payment_classification(metadata)
     return (
         metadata.get("document_kind") == "payment"
+        and not payment_conflicts(metadata)
         and metadata.get("total_kind") == "paid"
         and (review.get("direction"), review.get("status"), review.get("purpose"))
         == ("outgoing", "successful", "merchant_expense")
@@ -226,6 +237,9 @@ def finance(fields: dict, metadata: dict) -> dict:
             flags.append("PAYMENT_DIRECTION_REVIEW")
         if status == "unknown":
             flags.append("PAYMENT_STATUS_REVIEW")
+        flags.extend(f"PAYMENT_{field.upper()}_CONFLICT" for field in payment_conflicts(metadata))
+        if direction == "incoming" and payment.get("purpose") == "merchant_expense":
+            flags.append("PAYMENT_PURPOSE_CONFLICT")
         if total is not None and metadata["total_kind"] != "paid":
             flags.append("TOTAL_SEMANTICS_REVIEW")
         if total is not None and total <= 0:
@@ -571,6 +585,9 @@ def financial_view(fields: dict, saved: dict, evidence: list[dict]) -> tuple[dic
             metadata["total_kind"] = "paid"
         result = finance(fields, metadata)
         return fields, {**saved, **result, "metadata": metadata, "review": bool(result["flags"])}
+    if metadata.get("document_kind") == "payment" and metadata.get("payment_review"):
+        result = finance(fields, metadata)
+        return fields, {**saved, **result, "review": bool(result["flags"])}
     if not saved.get("extraction") or metadata.get("tax_schema") == TAX_SCHEMA:
         return fields, saved
     extraction = Extraction.model_validate(saved["extraction"])

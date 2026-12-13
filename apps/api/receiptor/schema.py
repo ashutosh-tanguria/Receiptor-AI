@@ -198,6 +198,7 @@ class Correction(StrictModel):
     revision: int = Field(ge=0)
     changes: dict[str, str | None] = Field(default_factory=dict)
     confirmations: list[str] = Field(default_factory=list, max_length=len(FIELDS))
+    complete: bool = False
 
     classification: ClassificationEdit | None = None
     tax_components: dict[str, TaxEdit] = Field(default_factory=dict, max_length=20)
@@ -208,6 +209,7 @@ class Correction(StrictModel):
             not self.changes
             and not self.confirmations
             and not self.tax_components
+            and not self.complete
             and not (self.classification and self.classification.model_dump(exclude_none=True))
         ):
             raise ValueError("Select a field to edit or confirm")
@@ -223,14 +225,14 @@ class Correction(StrictModel):
         return self
 
 
+class ReprocessDocument(StrictModel):
+    revision: int = Field(ge=0)
+
+
 class DuplicateDecision(StrictModel):
     revision: int = Field(ge=0)
     candidate_id: str = Field(min_length=32, max_length=36)
     action: Literal["confirm", "keep_both", "restore"]
-
-
-class Question(StrictModel):
-    question: str = Field(min_length=3, max_length=400)
 
 
 class QueryPlan(StrictModel):
@@ -252,3 +254,9 @@ class QueryPlan(StrictModel):
         if self.action == "compare" and not all((self.start, self.end, self.compare_start, self.compare_end)):
             raise ValueError("Comparison requires two bounded periods")
         return self
+
+
+class Question(StrictModel):
+    question: str = Field(min_length=3, max_length=400)
+    refresh_plan: QueryPlan | None = None
+    local_only: bool = False

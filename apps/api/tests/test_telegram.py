@@ -489,17 +489,61 @@ def test_committed_notification_events_for_web_and_telegram(tmp_path, monkeypatc
             assert response.status_code == 200, response.text
             return response.json()["revision"]
 
-        for held in (
-            {"direction": "incoming"},
-            {"status": "pending"},
-            {"status": "failed"},
-            {"purpose": "personal_transfer"},
-        ):
-            classify(wallet, **held)
+        for conflict in ({"direction": "incoming"}, {"status": "pending"}, {"status": "failed"}):
+            rejected = client.patch(
+                f"/api/receipts/{wallet}",
+                headers=auth,
+                json={
+                    "revision": wallet_row["revision"],
+                    "classification": conflict,
+                },
+            )
+            assert rejected.status_code == 422 and rejected.json()["code"] == "payment_source_conflict"
             assert detail(wallet)["inclusion"] == "payment_held"
+        classify(wallet, purpose="personal_transfer")
+        assert detail(wallet)["inclusion"] == "payment_held"
+        corrected = client.patch(
+            f"/api/receipts/{wallet}",
+            headers=auth,
+            json={
+                "revision": detail(wallet)["revision"],
+                "changes": {"category": "office", "tax": None},
+            },
+        )
+        assert corrected.status_code == 200
         saved_revision = classify(wallet)
         assert detail(wallet)["inclusion"] == "verified"
         assert classify(wallet) == saved_revision
+        reprocess = f"/api/receipts/{wallet}/reprocess"
+        assert client.post(reprocess, headers=auth, json={"revision": saved_revision - 1}).status_code == 409
+        assert client.post(reprocess, json={"revision": saved_revision}).status_code == 401
+        assert client.post(reprocess, headers=auth, json={"revision": saved_revision}).status_code == 202
+        assert client.post(reprocess, headers=auth, json={"revision": saved_revision}).status_code == 409
+        assert detail(wallet)["inclusion"] == "verified"
+        process()
+        reprocessed = detail(wallet)
+        assert reprocessed["inclusion"] == "verified"
+        assert reprocessed["classification"]["purpose"] == "merchant_expense"
+        assert reprocessed["fields"]["category"]["value"] == "office"
+        assert reprocessed["fields"]["tax"]["value"] is reprocessed["fields"]["subtotal"]["value"] is None
+        assert reprocessed["fields"]["tax"]["source_kind"] == "human"
+        assert "reprocessed" in {event["kind"] for event in reprocessed["audit"]}
+        assert client.get(f"/api/receipts/{wallet}/original", headers=auth).content == buffer.getvalue()
+        with monkeypatch.context() as broken:
+
+            def unavailable(*args):
+                raise OSError("simulated source failure")
+
+            broken.setattr(service, "_source", unavailable)
+            assert (
+                client.post(reprocess, headers=auth, json={"revision": reprocessed["revision"]}).status_code
+                == 202
+            )
+            process()
+        after_failure = detail(wallet)
+        assert after_failure["inclusion"] == "verified"
+        assert after_failure["job"]["state"] == "done"
+        assert "reprocessing_failed" in {event["kind"] for event in after_failure["audit"]}
 
         repeat = upload("wallet-resaved.png", wallet_image)
         process()

@@ -44,7 +44,7 @@ from .db import (
 )
 from .documents import clean_filename, ocr_installed
 from .evidence import field_status, source_payment_kind, source_payment_method
-from .finance import finance, financial_view, units
+from .finance import finance, financial_view, payment_classification, payment_conflicts, units
 from .financial_queries import extended_answer
 from .fx import RETRY_DELAYS, fx_key
 from .group_routes import register_group_routes
@@ -68,6 +68,7 @@ from .schema import (
     ManualExpense,
     QueryPlan,
     Question,
+    ReprocessDocument,
     TaxEdit,
     WorkspaceInput,
     WorkspaceUpdate,
@@ -666,7 +667,12 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             row = next(row for row in snapshot["rows"] if row["id"] == receipt.id)
             fields, financial = financial_view(receipt.fields, receipt.result, receipt.evidence)
             audit = [
-                {"kind": event.kind, "revision": event.revision, "created": event.created, "data": event.data}
+                {
+                    "kind": event.kind,
+                    "revision": event.revision,
+                    "created": event.created,
+                    "data": {key: value for key, value in event.data.items() if key != "prior"},
+                }
                 for event in session.scalars(
                     select(Audit)
                     .where(Audit.receipt_id == receipt.id, Audit.workspace_id == workspace.id)
@@ -680,6 +686,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 else []
             )
             payment = records[0] if records else {}
+            metadata = financial.get("metadata", {})
             return {
                 **row,
                 "classification": {
@@ -695,10 +702,11 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     or source_payment_method(receipt.evidence)
                     or "",
                     "masked_reference": payment.get("reference"),
+                    "source_payment": metadata.get("source_payment", {}),
                 },
                 "fields": fields,
-                "evidence": receipt.evidence,
-                "result": financial,
+                "evidence": [*receipt.evidence, *financial.get("review_evidence", [])],
+                "result": {key: value for key, value in financial.items() if key != "review_evidence"},
                 "fingerprint": snapshot["fingerprint"],
                 "audit": audit,
                 "payment_reread_available": legacy_payment_can_reread(receipt, job),
@@ -786,10 +794,13 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 saved_result.get("metadata")
                 or {"document_kind": "unknown", "total_kind": "unknown", "line_items": []}
             )
-            if fields.get("total", {}).get("status") == "confirmed" and saved_result.get("metadata", {}).get(
-                "total_kind"
-            ) in (None, "unknown", "total"):
+            if (
+                fields.get("total", {}).get("status") == "confirmed"
+                and metadata.get("document_kind") != "payment"
+                and saved_result.get("metadata", {}).get("total_kind") in (None, "unknown", "total")
+            ):
                 metadata["total_kind"] = "total"
+                metadata["reviewed_total_kind"] = "total"
             if body.classification:
                 classification = body.classification.model_dump(exclude_none=True)
                 current_kind = previous["document_kind"]
@@ -822,6 +833,7 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                         "after": total_kind,
                     }
                     metadata["total_kind"] = total_kind
+                    metadata["reviewed_total_kind"] = total_kind
                 review = dict(metadata.get("payment_review", {}))
                 for key, updated in classification.items():
                     before = review.get(key, metadata.get("source_payment", {}).get(key))
@@ -833,6 +845,17 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                         review[key] = updated
                 if review:
                     metadata["payment_review"] = review
+                if conflict := payment_conflicts(metadata):
+                    error(
+                        422,
+                        "payment_source_conflict",
+                        f"Payment {conflict[0]} contradicts the readable original. Match the source before saving.",
+                    )
+                payment = payment_classification(metadata)
+                if payment.get("direction") == "incoming" and payment.get("purpose") == "merchant_expense":
+                    error(
+                        422, "payment_purpose_conflict", "An incoming payment cannot be a merchant expense."
+                    )
             tax_edits = dict(body.tax_components)
             if "tax" in changes:
                 original_ref = saved_fields.get("tax", {}).get("evidence_ref")
@@ -867,13 +890,20 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                         part["evidence_ref"] = None
                     part.update(
                         updated,
+                        reviewed=True,
                         status="confirmed" if edit.amount is not None else "missing",
                         confidence="high" if edit.amount is not None else "unknown",
                     )
                 metadata["tax_components"] = list(parts.values())
-            if not changes:
-                return {"id": receipt.id, "revision": receipt.revision}
             math = finance(fields, metadata)
+            completed = (
+                body.complete
+                and not math["flags"]
+                and not receipt.result.get("human_reviewed")
+                and not previous["financial_ready"]
+            )
+            if not changes and not completed:
+                return {"id": receipt.id, "revision": receipt.revision}
             receipt.fields = fields
             receipt.result = {
                 **saved_result,
@@ -889,12 +919,28 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                     workspace_id=workspace.id,
                     receipt_id=receipt.id,
                     revision=receipt.revision,
-                    kind="human_edit",
+                    kind="human_edit" if changes else "verification_completed",
                     data=changes,
                 )
             )
             service.notify_review_transition(session, workspace, receipt, previous)
             result = {"id": receipt.id, "revision": receipt.revision}
+        service.wake.set()
+        return result
+
+    @api.post("/api/receipts/{receipt_id}/reprocess", status_code=202)
+    def reprocess(receipt_id: str, body: ReprocessDocument, request: Request, authorization: Auth = None):
+        with db.session(write=True) as session:
+            workspace, receipt, job = checked_edit(session, authorization, receipt_id, body.revision)
+            if receipt.result.get("source") == "manual":
+                error(422, "no_document", "This manual entry has no original document to reprocess.")
+            throttle(session, request, "reprocess", 12)
+            day = datetime.now(UTC).date().isoformat()
+            if not db.reserve(session, f"reprocess:{workspace.id}:{day}", 30, int(time.time()) + 172800):
+                error(429, "reprocess_limit", "This workspace reached its daily document reprocessing limit.")
+            receipt.result = {**receipt.result, "reprocess_previous_job": job.state}
+            job.state, job.progress, job.error, job.attempt = "queued", "queued", None, 0
+            result = {"id": job.id, "state": job.state}
         service.wake.set()
         return result
 
@@ -1070,8 +1116,15 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
             local = local_plan(body.question)
             if local.action != "unsupported":
                 return answer(local, make_snapshot(session, workspace), "local")
+            if body.refresh_plan is not None:
+                result = answer(
+                    ground_plan(body.question, body.refresh_plan),
+                    make_snapshot(session, workspace),
+                    "provider",
+                )
+                return {**result, "query_plan": body.refresh_plan}
         plan = None
-        if not workspace.demo:
+        if not workspace.demo and not body.local_only:
             plan, _ = service.providers.generate(
                 workspace_id,
                 None,
@@ -1085,7 +1138,8 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
         plan = ground_plan(body.question, plan) if plan is not None else local_plan(body.question)
         with db.session() as session:
             workspace = owner(session, authorization, workspace_id)
-            return answer(plan, make_snapshot(session, workspace), interpretation)
+            result = answer(plan, make_snapshot(session, workspace), interpretation)
+            return {**result, "query_plan": plan} if interpretation == "provider" else result
 
     @api.get("/api/workspaces/{workspace_id}/export")
     def export(

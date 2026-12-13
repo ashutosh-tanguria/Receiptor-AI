@@ -53,7 +53,9 @@ export const taxLabel = (label: string) => ({
   cgst: "CGST", sgst: "SGST", igst: "IGST", utgst: "UTGST", gst: "GST", vat: "VAT", cess: "Cess",
   "sales tax": "Sales tax", tax: "Unallocated tax",
 })[label] ?? label;
-export type Classification = Record<"document_kind" | "total_kind" | "direction" | "status" | "purpose" | "method", string> & {masked_reference?: string | null; locked_kind?: boolean};
+export type Classification = Record<"document_kind" | "total_kind" | "direction" | "status" | "purpose" | "method", string> & {
+  masked_reference?: string | null; locked_kind?: boolean; source_payment?: Partial<Record<"direction" | "status", string>>;
+};
 export type Receipt = Row & {
   classification: Classification;
   fields: Record<string, Field>; evidence: Evidence[]; fingerprint: string;
@@ -72,6 +74,7 @@ export type Proof = Snapshot & { kind: Inclusion; stale: boolean; included: Row[
 export type UploadResult = { name: string; receipt_id?: string; state?: string; error?: string };
 export type Answer = {
   answer: string; interpretation: string; fingerprint: string; navigation?: "reconciliation" | "groups" | "business"; group_id?: string;
+  query_plan?: Record<string, string | null>;
   citations: { id: string; merchant: string; date: string | null; amount: string | null; rate: string | null; rate_date: string | null }[];
 };
 export type Ready = { status: string; ocr: boolean; ai_configured: boolean; ai_providers?: string[]; mode: string };
@@ -102,6 +105,8 @@ export function processingMessage(code: string) {
     invalid_provider_output: "The model returned an unreadable response.",
     provider_safety_blocked: "The model declined the input. Review the source directly.",
     no_readable_ocr: "No readable text was found. Try a sharper scan or review the original.",
+    no_improved_payment_evidence: "The new reading could not establish the payment. Your saved verification is still available.",
+    lease_expired: "Processing was interrupted. Reprocess the stored original to try again.",
     private_storage_unavailable: "Private storage could not be reached. The document can be retried.",
     document_processing_error: "Processing paused. Try again from the receipt.",
     provider_not_configured: "No model route is configured.",
@@ -113,6 +118,9 @@ export const formatFlag = (flag: string) => {
     TOTAL_MISMATCH: "Printed total differs from the breakdown", DOCUMENT_KIND_REVIEW: "Document type needs review",
     PAYMENT_PURPOSE_REVIEW: "Confirm the payment purpose", PAYMENT_STATUS_REVIEW: "Confirm the payment status",
     PAYMENT_DIRECTION_REVIEW: "Confirm whether money was sent or received",
+    PAYMENT_DIRECTION_CONFLICT: "Payment direction contradicts the original",
+    PAYMENT_STATUS_CONFLICT: "Payment status contradicts the original",
+    PAYMENT_PURPOSE_CONFLICT: "An incoming payment cannot be a merchant expense",
     TOTAL_SEMANTICS_REVIEW: "Confirm what the amount represents",
     MODEL_RETRY_AVAILABLE: "AI extraction unavailable", INVALID_MINOR_UNIT: "Amount has invalid currency precision",
     TAX_COMPONENT_MISMATCH: "Tax amounts or components disagree",

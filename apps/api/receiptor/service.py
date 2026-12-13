@@ -30,7 +30,8 @@ from .db import (
     timestamp,
 )
 from .documents import DocumentError, clean_filename, inspect_document, prepare
-from .evidence import source_payment_method
+from .evidence import PAYMENT_REFERENCE_LABEL, simplify, source_payment_kind, source_payment_method
+from .finance import finance, financial_view
 from .fx import RETRY_DELAYS, fx_key, resolve_fx
 from .ledger import POLICY, document_kind, make_snapshot, needed_rate
 from .notifications import enqueue_notification, money_text, outcome, receipt_details, review_details
@@ -70,6 +71,64 @@ def legacy_payment_can_reread(receipt, job):
         and all(field.get("source_kind") != "human" for field in receipt.fields.values())
         and not receipt.result.get("metadata", {}).get("payment_review")
     )
+
+
+def preserve_review(current, fields, metadata, lines):
+    old_fields, saved = financial_view(current.fields, current.result, current.evidence)
+    old = saved.get("metadata", {})
+    retained = {}
+    for key, before in old_fields.items():
+        # Earlier accepted regions are still evidence from this same original.
+        if before.get("source_kind") == "human" or (
+            before["status"] == "supported" and fields[key]["status"] in ("missing", "weak")
+        ):
+            fields[key] = before
+            if before.get("evidence_ref"):
+                retained[before["evidence_ref"]] = before
+    for key in ("reviewed_document_kind", "reviewed_total_kind", "payment_review", "payment_anchor"):
+        if key in old:
+            metadata[key] = old[key]
+    if not source_payment_kind(lines) and metadata.get("reviewed_document_kind"):
+        metadata["document_kind"] = metadata["reviewed_document_kind"]
+    if metadata.get("reviewed_total_kind"):
+        metadata["total_kind"] = metadata["reviewed_total_kind"]
+    elif old.get("payment_review") and fields["total"].get("source_kind") == "human":
+        metadata["total_kind"] = old["total_kind"]
+    parts = list(metadata.get("tax_components", []))
+    for prior in old.get("tax_components", []):
+        if prior["status"] != "confirmed" and not (
+            prior.get("reviewed") or prior.get("original_evidence_ref")
+        ):
+            continue
+        candidates = [
+            part for part in parts if part["label"] == prior["label"] and part["page"] == prior["page"]
+        ]
+        match = next((part for part in candidates if part["id"] == prior["id"]), None)
+        if (
+            match is None
+            and len(candidates) == 1
+            and sum(
+                part["label"] == prior["label"] and part["page"] == prior["page"]
+                for part in old.get("tax_components", [])
+            )
+            == 1
+        ):
+            match = candidates[0]
+        if match is not None:
+            parts[parts.index(match)] = prior
+        elif len(parts) < 20:
+            parts.append(prior)
+        for key in ("evidence_ref", "original_evidence_ref"):
+            if prior.get(key):
+                retained[prior[key]] = prior
+    if parts or "tax_components" in metadata:
+        metadata["tax_components"] = parts
+    indices = {line["id"] for line in lines}
+    return [
+        line
+        for line in [*current.evidence, *saved.get("review_evidence", [])]
+        if line["id"] in retained and line["id"] not in indices
+    ]
 
 
 class Service:
@@ -185,16 +244,18 @@ class Service:
         if self.settings.telegram_enabled:
             enqueue_notification(self.db, session, workspace_id, event_id, channel, message, **target)
 
-    def notify_review_transition(self, session, workspace, receipt, previous):
+    def notify_review_transition(self, session, workspace, receipt, previous, *, reprocessed=False):
         session.flush()
         snapshot = make_snapshot(session, workspace)
         row = next(row for row in snapshot["rows"] if row["id"] == receipt.id)
         if previous["inclusion"] != "verified" and row["inclusion"] == "verified":
-            self._notify_review_verified(session, receipt, row, snapshot, previous["inclusion"])
+            self._notify_review_verified(
+                session, receipt, row, snapshot, previous["inclusion"], reprocessed=reprocessed
+            )
         elif row["inclusion"] == "fx_pending" and row["financial_ready"]:
-            receipt.result = {**receipt.result, "reviewed_fx_pending": True}
+            receipt.result = {**receipt.result, "reviewed_fx_pending": True, "reprocessed_fx": reprocessed}
 
-    def _notify_review_verified(self, session, receipt, row, snapshot, previous):
+    def _notify_review_verified(self, session, receipt, row, snapshot, previous, *, reprocessed=False):
         review = receipt.result.get("metadata", {}).get("payment_review", {})
         details = receipt_details(
             row, category=row["category"] or "Uncategorized", reporting_currency=snapshot["currency"]
@@ -203,8 +264,9 @@ class Service:
         details += f"\n💳 Payment method: {method or 'Not shown'}"
         tax = receipt.result.get("tax_summary", {}).get("effective")
         details += f"\n🧾 Tax: {money_text(row['currency'], tax) if tax is not None else 'Not shown'}"
+        verification = "Stored original reprocessed" if reprocessed else "User confirmed"
         details += (
-            f"\nVerification: User confirmed\nPrevious status: {previous.replace('_', ' ').title()}"
+            f"\nVerification: {verification}\nPrevious status: {previous.replace('_', ' ').title()}"
             f"\nCurrent status: Verified\n\nTotal verified spending: "
             f"{money_text(snapshot['currency'], snapshot['totals']['verified'])}"
         )
@@ -395,6 +457,7 @@ class Service:
     def process(self, job_id: str, token: str):
         try:
             workspace, receipt, document, raw = self._source(job_id, token)
+            reprocessing = "reprocess_previous_job" in receipt.result
 
             def fx(fields):
                 amounts = [fields[key]["value"] for key in ("total", "currency", "date")]
@@ -413,7 +476,8 @@ class Service:
                     "workspace": workspace.id,
                     "receipt": receipt.id,
                     "demo": workspace.demo,
-                    "ocr_only": bool(receipt.result.get("reread_saved_payment")),
+                    "ocr_only": bool(receipt.result.get("reread_saved_payment"))
+                    or (reprocessing and document_kind(receipt) in ("payment", "history")),
                 },
                 context=document_runtime,
             )
@@ -434,10 +498,76 @@ class Service:
                 current = session.get(Receipt, receipt.id)
                 if current is None or current.revision != receipt.revision:
                     raise LostClaim()
+                before = current.result
+                previous = None
+                audit = {}
+                if reprocessing:
+                    if not result["lines"] and result["source"] != "model":
+                        self._finish_failed_reprocess(session, current, job, error)
+                        return
+                    previous = next(
+                        row for row in make_snapshot(session, active)["rows"] if row["id"] == current.id
+                    )
+                    audit["prior"] = {
+                        "fields": current.fields,
+                        "evidence": current.evidence,
+                        "result": before,
+                    }
+                    cached_ids = {
+                        (line["page"], line["kind"], line["text"], tuple(line.get("box") or ())): line["id"]
+                        for line in current.evidence
+                    }
+                    remapped = {}
+                    for line in result["lines"]:
+                        evidence_key = (
+                            line["page"],
+                            line["kind"],
+                            line["text"],
+                            tuple(line.get("box") or ()),
+                        )
+                        if evidence_key in cached_ids:
+                            remapped[line["id"]] = cached_ids.pop(evidence_key)
+                            line["id"] = remapped[line["id"]]
+                    for record in (
+                        *result["fields"].values(),
+                        *result["metadata"].get("tax_components", []),
+                        *result["metadata"].get("line_items", []),
+                    ):
+                        for key in ("id", "evidence_ref"):
+                            if record.get(key) in remapped:
+                                record[key] = remapped[record[key]]
+                    kind = document_kind(current)
+                    if kind == "payment":
+                        prior_record = extract_document(current, document, kind)[0]
+                        result["metadata"]["payment_anchor"] = prior_record["id"]
+                        if source_payment_kind(result["lines"]) != "payment":
+                            # A less legible reading cannot demote a known payment to an invoice.
+                            self._finish_failed_reprocess(
+                                session, current, job, "no_improved_payment_evidence"
+                            )
+                            return
+                        if not any(
+                            PAYMENT_REFERENCE_LABEL.match(simplify(line["text"])) for line in result["lines"]
+                        ):
+                            refs = set(prior_record["evidence"].get("reference", []))
+                            result["lines"].extend(line for line in current.evidence if line["id"] in refs)
+                    archive = preserve_review(current, result["fields"], result["metadata"], result["lines"])
+                    validation = finance(result["fields"], result["metadata"])
+                    result["result"] = {
+                        **validation,
+                        "review": bool(validation["flags"]),
+                        "human_reviewed": bool(before.get("human_reviewed") and not validation["flags"]),
+                        "review_evidence": archive,
+                    }
+                    if state == "retryable" and before["reprocess_previous_job"] == "done":
+                        state = "done"
                 next_revision = current.revision + 1
                 current.revision = next_revision
                 current.fields = {
-                    name: dict(field, revision=next_revision) for name, field in result["fields"].items()
+                    name: field
+                    if field.get("source_kind") == "human"
+                    else dict(field, revision=next_revision)
+                    for name, field in result["fields"].items()
                 }
                 current.evidence = result["lines"]
                 current.result = {
@@ -463,7 +593,7 @@ class Service:
                     Audit(
                         workspace_id=workspace.id,
                         receipt_id=receipt.id,
-                        kind="processed",
+                        kind="reprocessed" if reprocessing else "processed",
                         revision=next_revision,
                         data={
                             "source": result["source"],
@@ -471,12 +601,16 @@ class Service:
                             "processing_error": error,
                             "verification_error": result.get("verification_error"),
                             "targeted_verification_attempted": result.get("verified_call", False),
+                            **audit,
                         },
                     )
                 )
                 job.state = "failed" if state == "retryable" and job.attempt >= JOB_ATTEMPTS else state
                 job.error, job.claim_token, job.progress = error, None, "saved"
-                self._notify_processing(session, active, current, document, job)
+                if previous is None:
+                    self._notify_processing(session, active, current, document, job)
+                else:
+                    self.notify_review_transition(session, active, current, previous, reprocessed=True)
         except LostClaim:
             return
         except Exception as exc:  # noqa: BLE001 - keep the durable worker alive
@@ -484,6 +618,7 @@ class Service:
             with self.db.session(write=True) as session:
                 job = self.db.active_job(session, job_id, token)
                 if job:
+                    current = session.get(Receipt, job.receipt_id)
                     job.state = "retryable" if job.attempt < JOB_ATTEMPTS else "failed"
                     job.error = (
                         "private_storage_unavailable"
@@ -491,7 +626,10 @@ class Service:
                         else ("document_processing_error")
                     )
                     job.claim_token = None
-                    self._notify_failure(session, job)
+                    if current and "reprocess_previous_job" in current.result:
+                        self._finish_failed_reprocess(session, current, job, job.error)
+                    else:
+                        self._notify_failure(session, job)
 
     def cleanup(self):
         now = datetime.now(UTC)
@@ -611,7 +749,14 @@ class Service:
                     if result.get("reviewed_fx_pending") and row["inclusion"] != "fx_pending":
                         result["reviewed_fx_pending"] = False
                         if row["inclusion"] == "verified":
-                            self._notify_review_verified(session, receipt, row, snapshot, "fx_pending")
+                            self._notify_review_verified(
+                                session,
+                                receipt,
+                                row,
+                                snapshot,
+                                "fx_pending",
+                                reprocessed=result.pop("reprocessed_fx", False),
+                            )
                     if result != receipt.result:
                         receipt.result = result
                     if accepted and row["fx"]:
@@ -630,7 +775,7 @@ class Service:
                 if time.monotonic() >= next_cleanup:
                     next_cleanup = time.monotonic() + 30
                     self.cleanup()
-                job = self.db.claim(self._notify_job_transition if self.notifications else None)
+                job = self.db.claim(self._notify_job_transition)
                 if job:
                     self.process(*job)
                     continue
@@ -645,7 +790,29 @@ class Service:
 
     def _notify_job_transition(self, session, job):
         if job.state == "failed":
-            self._notify_failure(session, job)
+            current = session.get(Receipt, job.receipt_id)
+            if current and "reprocess_previous_job" in current.result:
+                self._finish_failed_reprocess(session, current, job, job.error)
+            else:
+                self._notify_failure(session, job)
+
+    def _finish_failed_reprocess(self, session, receipt, job, error):
+        saved = dict(receipt.result)
+        job.state = saved.pop("reprocess_previous_job")
+        job.error = error
+        job.claim_token = None
+        job.progress = "saved"
+        receipt.result = saved
+        receipt.revision += 1
+        session.add(
+            Audit(
+                workspace_id=receipt.workspace_id,
+                receipt_id=receipt.id,
+                revision=receipt.revision,
+                kind="reprocessing_failed",
+                data={"processing_error": error},
+            )
+        )
 
     def _notify_failure(self, session, job):
         reason = {

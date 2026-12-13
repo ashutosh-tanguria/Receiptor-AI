@@ -53,12 +53,22 @@ test("desktop mixed batch, verification, proof, query and CSV from fresh local w
   await page.getByRole("button", {name: "Zoom in"}).click();
   await expect(page.getByText("125%", {exact:true})).toBeVisible();
   await expect(page.locator(".source-box")).toBeVisible();
-  await page.getByRole("checkbox", {name:/Review only/}).check();
+  await page.getByRole("button", {name:/Needs Review/}).click();
   await expect(page.locator("#select-receipt option", {hasText:"hotel_fr.pdf"})).toHaveCount(0);
-  await page.getByRole("checkbox", {name:/Review only/}).uncheck();
+  await page.getByRole("button", {name:/Verified \d/}).click();
+  await expect(page.locator("#select-receipt option", {hasText:"hotel_fr.pdf"})).toHaveCount(1);
+  await page.locator("#select-receipt").selectOption({label:"hotel_fr.pdf"});
+  await expect(page.locator(".file-heading")).toContainText("hotel_fr.pdf");
+  await page.getByRole("button", {name:/Excluded \d/}).click();
+  await page.locator("#select-receipt").selectOption({label:"duplicate_exact.png"});
+  await expect(page.locator(".file-heading")).toContainText("duplicate_exact.png");
+  await page.getByRole("button", {name:/^All \d/}).click();
+  await page.locator("#select-receipt").selectOption({label:"clean_gst.png"});
+  await expect(page.getByLabel("Printed total", {exact:true})).toHaveValue("850.00");
+  await page.getByRole("button", {name:"Review Again", exact:true}).click();
   await page.getByLabel("Category", { exact: true }).selectOption("office");
-  await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByText("Corrections saved.")).toBeVisible();
+  await page.getByRole("button", { name: "Save & Complete Verification" }).click();
+  await expect(page.getByText("Verification complete. Corrections saved.")).toBeVisible();
   await page.getByRole("button", { name: "Overview", exact:true }).click();
   await expect(page.getByRole("button", { name: "View verified spending proof" }).locator("strong")).not.toHaveText("INR 0.00");
   await screenshot(page, "desktop-overview.png");
@@ -190,10 +200,11 @@ test("tax evidence and corrections reconcile with insights and a filtered CSV", 
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({path: resolve(process.env.RECEIPTOR_ANALYTICS_SCREENSHOTS, "tax-studio-desktop.png"), fullPage:true});
   }
+  await page.getByRole("button", {name:"Review Again", exact:true}).click();
   await page.getByLabel("CGST amount").fill("95.00");
   await page.getByLabel("Printed total", {exact:true}).fill("1185.00");
-  await page.getByRole("button", {name:"Save changes"}).click();
-  await expect(page.getByText("Corrections saved.")).toBeVisible();
+  await page.getByRole("button", {name:"Save & Complete Verification"}).click();
+  await expect(page.getByText("Verification complete. Corrections saved.")).toBeVisible();
   await expect(page.locator(".tax-summary-line")).toContainText("INR 185.00");
   await expect(page.locator(".studio-indicators")).toContainText("User confirmed");
   await expect(page.locator(".receipt-history")).toContainText("90.00 at 9% → 95.00 at 9%");
@@ -402,11 +413,15 @@ test("payment purpose confirmation adds a source-backed payment once", async ({p
   await expect(page.getByText("Confirm the payment purpose", {exact:true})).toBeVisible();
   await expect(page.getByText("Not applicable", {exact:true})).toBeVisible();
   await expect(page.getByLabel("Subtotal", {exact:true})).toHaveCount(0);
+  await page.getByLabel("Payment direction", {exact:true}).selectOption("incoming");
+  await expect(page.getByText(/The original shows payment direction as outgoing/)).toBeVisible();
+  await expect(page.getByRole("button", {name:"Save & Complete Verification", exact:true})).toBeDisabled();
+  await page.getByLabel("Payment direction", {exact:true}).selectOption("outgoing");
   await page.getByLabel("Payment purpose", {exact:true}).selectOption("merchant_expense");
-  await page.getByRole("button", {name:"Save changes", exact:true}).click();
+  await page.getByRole("button", {name:"Save & Complete Verification", exact:true}).click();
   await expect(page.getByText("Payment confirmed and included in verified spending.")).toBeVisible();
   await expect(page.getByText("Confirm the payment purpose", {exact:true})).toHaveCount(0);
-  await expect(page.getByRole("button", {name:"Save changes", exact:true})).toBeDisabled();
+  await expect(page.getByRole("button", {name:"Save & Complete Verification", exact:true})).toBeDisabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth)).toBeTruthy();
 
   // Inject an unconfirmed AI reading into the detail response to exercise candidate selection
@@ -426,11 +441,16 @@ test("payment purpose confirmation adds a source-backed payment once", async ({p
   await page.getByRole("button", {name:"Inbox", exact:true}).click();
   await payment.getByRole("button", {name:/payment_screenshot_synthetic.jpg/}).first().click();
   await expect(page.getByLabel("Payee", {exact:true})).toHaveValue("");
+  await page.getByRole("button", {name:"Review Again", exact:true}).click();
   await page.getByRole("button", {name:"Use Alder Books · AI suggestion", exact:true}).click();
   await expect(page.getByLabel("Payee", {exact:true})).toHaveValue("Alder Books");
   await page.unroute(detailPattern);
-  await page.getByRole("button", {name:"Save changes", exact:true}).click();
+  await page.getByRole("button", {name:"Save & Complete Verification", exact:true}).click();
   await expect(page.locator(".field-merchant")).toContainText("User confirmed");
+  await page.getByRole("button", {name:"Reprocess Document", exact:true}).click();
+  await expect(page.locator(".receipt-history")).toContainText("reprocessed", {timeout:60_000});
+  await expect(page.locator(".field-merchant")).toContainText("User confirmed");
+  await expect(page.getByLabel("Payee", {exact:true})).toHaveValue("Alder Books");
 });
 
 test("Telegram preferences persist and receipt links open the authorized studio", async ({page}) => {
@@ -498,9 +518,9 @@ test("mobile wallet review enters verified spending once and previews the accoun
   await page.getByLabel("Payment direction").selectOption("outgoing");
   await page.getByLabel("Payment status").selectOption("successful");
   await page.getByLabel("Payment purpose").selectOption("merchant_expense");
-  await page.getByRole("button", {name:"Save changes"}).click();
+  await page.getByRole("button", {name:"Save & Complete Verification"}).click();
   await expect(page.getByText("Payment confirmed and included in verified spending.")).toBeVisible();
-  await expect(page.getByRole("button", {name:"Save changes"})).toBeDisabled();
+  await expect(page.getByRole("button", {name:"Save & Complete Verification"})).toBeDisabled();
   await expect(page.locator(".studio-indicators")).toContainText("Verified");
   await page.getByRole("button", {name:"Open menu"}).click();
   await page.getByRole("button", {name:"Reports", exact:true}).click();

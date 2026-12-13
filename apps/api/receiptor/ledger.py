@@ -57,8 +57,8 @@ HELD = {"payment", "history", "order_confirmation"}
 def document_kind(row: Receipt) -> str | None:
     metadata = row.result.get("metadata", {})
     return (
-        metadata.get("reviewed_document_kind")
-        or source_payment_kind(row.evidence)
+        source_payment_kind(row.evidence)
+        or metadata.get("reviewed_document_kind")
         or metadata.get("document_kind")
     )
 
@@ -156,6 +156,7 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
     arithmetic_total = {"verified": Decimal(0), "provisional": Decimal(0), "refunds": Decimal(0)}
     result = []
     for receipt, document, job in rows:
+        saved_job_state = receipt.result.get("reprocess_previous_job", job.state)
         total = value(receipt, "total")
         date_value = value(receipt, "date")
         candidate = duplicates[receipt.id]
@@ -174,7 +175,7 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
             not flags
             and not duplicate
             and not any(c["decision"] is None for c in candidate)
-            and (job.state == "done" or receipt.result.get("human_reviewed"))
+            and (saved_job_state == "done" or receipt.result.get("human_reviewed"))
         )
         out = bool(
             date_value
@@ -189,7 +190,7 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
             status = "outside_period"
         elif duplicate:
             status = "excluded"
-        elif job.state in ("queued", "processing"):
+        elif saved_job_state in ("queued", "processing"):
             status = "processing"
         elif kind in HELD and not paid or "REFUND_DIRECTION_REVIEW" in flags:
             status = "payment_held"
@@ -199,7 +200,7 @@ def make_snapshot(session, workspace: Workspace, *, include_reconciliation=False
             status = "unknown"
         elif not rate:
             status = "fx_pending"
-        elif flags or (job.state != "done" and not receipt.result.get("human_reviewed")):
+        elif flags or (saved_job_state != "done" and not receipt.result.get("human_reviewed")):
             status = "provisional"
         else:
             status = "verified"
