@@ -178,6 +178,8 @@ def test_readiness_rejects_public_storage_without_exposing_the_key(tmp_path, mon
         )
 
     monkeypatch.setattr(httpx, "get", get)
+    revision = "aabbccdd" * 5
+    monkeypatch.setenv("RENDER_GIT_COMMIT", revision)
     settings = Settings(
         _env_file=None,
         database_url=f"sqlite:///{tmp_path / 'ready.sqlite'}",
@@ -189,7 +191,9 @@ def test_readiness_rejects_public_storage_without_exposing_the_key(tmp_path, mon
         response = client.get("/ready")
         assert response.status_code == 503 and response.json()["code"] == "storage_unavailable"
         assert "sb_secret_fixture" not in response.text
-        assert client.get("/ready").json()["storage"] == "private_bucket"
+        readiness = client.get("/ready").json()
+        assert readiness["storage"] == "private_bucket"
+        assert readiness["revision"] == revision
         assert client.get("/ready").status_code == 200
     assert requests == ["https://fixture.supabase.co/storage/v1/bucket/receipts"] * 2
 

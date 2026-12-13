@@ -1,9 +1,11 @@
 import json
+import re
 import secrets
 import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from os import getenv
 from typing import Annotated
 from urllib.parse import quote
 
@@ -278,8 +280,10 @@ def create_app(settings: Settings | None = None, *, start_worker=True) -> FastAP
                 service.storage.assert_private()
             except StorageUnavailable:
                 error(503, "storage_unavailable", "Private receipt storage is unavailable")
+        revision = getenv("RENDER_GIT_COMMIT", "")
         return {
             "status": "ready",
+            "revision": revision if re.fullmatch(r"[a-f0-9]{40}", revision) else None,
             "ocr": ocr_installed(config),
             "ai_configured": bool(service.providers.routes()),
             "ai_providers": service.providers.configured_providers(),

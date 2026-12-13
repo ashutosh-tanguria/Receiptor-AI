@@ -25,7 +25,7 @@ def test_gemini_schema_retains_structure_without_excess_decoder_constraints():
     assert not failure(429, {}).retry
 
 
-def test_gemini_transport_preserves_safety_block_reason(monkeypatch):
+def test_gemini_transport_preserves_safety_block_reason(tmp_path, monkeypatch):
     response = types.GenerateContentResponse(
         prompt_feedback=types.GenerateContentResponsePromptFeedback(
             block_reason=types.BlockedReason.BLOCKED_REASON_UNSPECIFIED,
@@ -36,6 +36,24 @@ def test_gemini_transport_preserves_safety_block_reason(monkeypatch):
     monkeypatch.setattr(providers.genai, "Client", lambda **_: nullcontext(SimpleNamespace(models=models)))
     with pytest.raises(ProviderError, match="provider_safety_blocked"):
         ProviderPool.request(Route("gemini", "synthetic", "mock", True), Extraction, "Test", [])
+
+    settings, db, workspace = workspace_db(
+        tmp_path,
+        gemini_api_key="mock",
+        gemini_model="fixture-gemini",
+        groq_api_key="mock",
+        groq_text_model="fixture-groq",
+    )
+    pool = ProviderPool(settings, db)
+    monkeypatch.setattr(pool, "capability_issue", lambda *_: None)
+    assert pool.generate(workspace, None, Extraction, "Test", [], [], "extract") == (
+        None,
+        "provider_safety_blocked",
+    )
+    with db.session() as session:
+        assert [(record.provider, record.status) for record in session.scalars(select(Usage))] == [
+            ("gemini", "provider_safety_blocked"),
+        ]
 
 
 def workspace_db(tmp_path, **values):

@@ -469,6 +469,8 @@ class ProviderPool:
                     with self.catalog_lock:
                         self.cooldown_until[model_key] = time.monotonic() + failed.delay
                 self._record(reservation, error, {**meta, "ms": round((time.monotonic() - started) * 1000)})
+                if error == "provider_safety_blocked":
+                    return None, error
                 if not failed.retry or retry or calls >= limit:
                     break
                 time.sleep(failed.delay)
