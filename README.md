@@ -4,274 +4,239 @@
 
 <h1 align="center">Receiptor AI</h1>
 
-<p align="center"><strong>From receipt to report, with the evidence attached.</strong></p>
-<p align="center">Verify expenses, reconcile payments, and split shared bills in one source-linked ledger.</p>
+<p align="center"><strong>Capture anything. Reconcile everything. Split fairly.</strong></p>
+<p align="center">Turn receipts, invoices, payment screenshots and statement rows into a verified expense ledger with the source evidence attached.</p>
 
 <p align="center">
   <a href="apps/web/package.json"><img src="https://img.shields.io/badge/Next.js_16-111827?style=flat-square" alt="Next.js 16"></a>
   <a href="apps/api/pyproject.toml"><img src="https://img.shields.io/badge/FastAPI-0F766E?style=flat-square" alt="FastAPI"></a>
   <a href="apps/api/receiptor/pipeline.py"><img src="https://img.shields.io/badge/LangGraph-1D4ED8?style=flat-square" alt="LangGraph"></a>
-  <a href="#verification-and-benchmarks"><img src="https://img.shields.io/badge/62_backend_%C2%B7_7_browser_tests-047857?style=flat-square" alt="62 backend and 7 browser tests passed"></a>
+  <a href="#evaluation-and-engineering-evidence"><img src="https://img.shields.io/badge/78_backend_tests_passed-047857?style=flat-square" alt="78 backend tests passed"></a>
+  <a href="#evaluation-and-engineering-evidence"><img src="https://img.shields.io/badge/10_Chromium_journeys_passed-047857?style=flat-square" alt="10 Chromium journeys passed"></a>
 </p>
 
-<p align="center">
-  <a href="#run-locally">Run locally</a> ·
-  <a href="#see-it-in-action">Screenshots</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#verification-and-benchmarks">Benchmarks</a> ·
-  <a href="#deployment-and-release-status">Deployment</a>
-</p>
+<p align="center"><strong>Ashutosh Tanguria · IIT Kharagpur · Solo participant</strong><br>
+Edvinci AI Hackathon 2026 · AI for Work · PS-02</p>
 
-**Edvinci AI Hackathon 2026 · AI for Work · PS-02 · Solo project**
+## Live demo and presentation
 
-By **Ashutosh Tanguria, IIT Kharagpur**. [Live app](https://receiptor-ai-xi.vercel.app) · [API health](https://receiptor-api.onrender.com/health) · [Official problem statement](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2)
+**[Open live app](https://receiptor-ai-xi.vercel.app)** · **[Demo video and supporting materials on Google Drive](https://drive.google.com/drive/folders/1gNxA2j5anT1WJHPQ6N3iYsM6FHsN22h1?usp=sharing)** · [GitHub repository](https://github.com/ashutosh-tanguria/Receiptor-AI)
 
+[API readiness](https://receiptor-api.onrender.com/ready) · [API health](https://receiptor-api.onrender.com/health) · [Official PS-02 brief](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/problems/2) · [Competition](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026)
 
-Verified outgoing merchant payments can be recorded directly in Verification Studio. Account-enabled deployments also support saved guest workspaces, participant invitations and a business claim review workflow. Reports generate generic accounting CSV, Zoho Books mapping CSV, QuickBooks bank-upload CSV and TallyPrime journal XML. [Workflow guide](docs/FINANCIAL_WORKFLOWS.md) · [Account setup](docs/DEPLOYMENT.md#enable-permanent-accounts-on-the-existing-supabase-project)
+The demo recording is in the Drive folder. The project was submitted to the hackathon. The final presentation, `Receiptor-AI.pdf`, is currently available in the author's local checkout.
 
-## Why Receiptor AI
+[Features](#implemented-features) · [Screenshots](#product-screenshots) · [Architecture](#system-architecture) · [Release evidence](#evaluation-and-engineering-evidence) · [Run locally](#run-locally)
 
-Expense reporting often starts with a batch of photos and PDFs in different languages and currencies. A readable receipt can still leave open questions. Which tax was printed? What was the exchange rate on that date? Did the invoice and bank entry describe the same purchase? Receiptor keeps the document, suggested fields, corrections, and reporting decisions together so someone can retrace the total.
+## Project overview
 
-| Who it helps | A practical workflow |
-| --- | --- |
-| Freelancers and independent workers | Review a month of local and foreign receipts, reconcile statement entries, and export a consistent expense report. |
-| Student treasurers and event organizers | Allocate shared expenses to members, track advances and reimbursements, and reconcile a group fund against its statement. |
-| Travel groups and small teams | Split selected items across participants, record multiple payers and partial repayments, and check who still owes what. |
+Receiptor AI is an evidence-grounded financial workspace for freelancers, treasurers and small teams. It extracts candidate fields, checks them against the document, reconciles records that refer to the same purchase, and carries the verified amount into reports, group allocations and expense claims. Each amount can be traced through the ledger to its source and review history.
 
-Three design choices keep the workflow auditable:
+> AI understands the evidence. Deterministic software protects the money. Humans resolve genuine uncertainty.
 
-- **Evidence before inclusion.** Model claims are checked against actual PDF text or OCR lines. Unresolved fields surface in review with the original document and available evidence.
-- **One merchant expense per purchase.** A receipt, payment screenshot, and statement row can corroborate one another. Linking supporting records updates payment coverage while preserving the receipt’s single spending contribution.
-- **Consistent reports.** A proof drawer, spending answer, and export for the same scope trace back to one canonical snapshot. Group statements use the recorded allocation and transfer history.
+### Problem and motivation
 
-## See it in action
+Manual expense reporting brings together disconnected files with different currencies, tax conventions and levels of readability. OCR can recover text while leaving the meaning of a number uncertain. Multiple files can describe one purchase, shared costs create obligations between people, and companies need a record of who approved a claim.
 
-<a href="docs/evidence/release/overview.jpg"><img src="docs/evidence/release/overview.jpg" width="1000" alt="Desktop spending overview with verified totals, known tax, review activity, trend and category charts"></a>
-
-| Mobile Verification Studio | Mobile shared expense splitting |
-| --- | --- |
-| <a href="docs/evidence/release/mobile-studio.jpg"><img src="docs/evidence/release/mobile-studio.jpg" width="240" alt="Mobile receipt review with original evidence and editable extracted fields"></a> | <a href="docs/evidence/release/mobile-split.jpg"><img src="docs/evidence/release/mobile-split.jpg" width="240" alt="Mobile group balances and the bill-splitting editor"></a> |
-
-Screenshots use synthetic data from the local production build. Mobile views were captured in Chromium emulation. [Landing](docs/evidence/release/landing.jpg) · [Inbox](docs/evidence/release/inbox.jpg) · [Reconciliation](docs/evidence/release/reconciliation.jpg) · [Group balances](docs/evidence/release/group-balances.jpg) · [Assistant](docs/evidence/release/assistant.jpg) · [Reports](docs/evidence/release/reports.jpg) · [PDF statements](docs/evidence/release/statements.jpg) · [Full gallery](docs/evidence/release/README.md)
+The tested restaurant scenario has an **INR 850 receipt**, an **INR 850 UPI payment** and an **INR 850 bank transaction**. Treating them as three expenses would produce INR 2,550. Once reconciled, the canonical expenditure is **INR 850**. Each document remains available as evidence of what was charged, paid or posted. [Reconciliation workflow](docs/FINANCIAL_WORKFLOWS.md#canonical-workspace-ledger)
 
 ## Implemented features
 
 | Workspace area | What you can do |
 | --- | --- |
-| **Inbox and capture** | Batch-upload JPG, PNG and PDF receipts, including scanned and multilingual inputs. Take a photo on supported phones, track queued jobs, retry supported failures, create a manual expense, or explore the synthetic Chaos Pack. |
-| **Verification Studio** | Inspect the original and page previews with zoom and rotation, follow source highlights, review per-field confidence and reasons, and correct fields with revision history. Flag unreadable or missing values, arithmetic mismatches and duplicate candidates. |
-| **Tax and currency** | Review GST, VAT and sales-tax components with printed, derived and confirmed values kept visible. Convert supported expenses and tax contributions at historical rates. Review stale or missing rates and retry FX lookup. |
-| **Ledger and insights** | Filter by period and reporting currency, compare verified and provisional spending, and inspect merchant, category, tax and currency breakdowns, trends and the daily heatmap. Check recorded model usage in the Trust Meter and switch between light and dark themes. |
-| **Payment reconciliation** | Review supported payment confirmations and dated history screenshots, preview mapped statement CSV imports, and confirm, reject or unlink payment matches. Track partial debits or link explicit refund evidence to a verified credit note. |
-| **Shared expenses** | Allocate verified receipts or manual expenses to groups. Split equally, by exact amounts, percentages, weights or selected items. Record multiple payers, advances, fund-funded payments, reimbursements, returns, and pending or confirmed settlements. |
-| **Assistant and reports** | Ask scoped spending, payment and group questions with receipt references where applicable. Download workspace or group CSV and PDF statements with snapshot fingerprints. |
-| **Mobile and Telegram** | Use a phone file picker or compatible installed-browser share target. The offline shell shows a reconnect screen. Private Telegram pairing supports document capture, financial notifications, group balances and authorized workspace CSV delivery. |
+| Intake | Batch-upload JPEG, PNG and PDF, including scans. Track persisted jobs, retry supported failures, record a manual expense, or explore the synthetic Chaos Pack. |
+| Extraction | Read eligible documents with multimodal AI and Pydantic-validated outputs. Independently collect Tesseract OCR and native PDF evidence. Use payment-specific parsing, including PhonePe light and dark layouts. |
+| Verification Studio | Filter All, Needs Review, Verified and Excluded. Inspect genuine source highlights and per-field explanations, confirm or correct values, reopen a decision with **Review Again**, or reread the stored original with **Reprocess Document**. Eligible uncertain AI fields can get one targeted reread. |
+| Tax and FX | Inspect printed, derived and confirmed GST, VAT and sales tax. Convert eligible expenses using historical FX and review unresolved rates or amounts. |
+| Reconciliation | Detect exact repeats and review semantic candidates. Match screenshots and mapped bank CSV rows to canonical records, handle partial coverage, exclude incoming credits and link refund evidence to eligible credit notes. |
+| Accounts and groups | Save a guest workspace to a permanent account. Invite members, inspect member balances, record multiple payers and split equally, exactly, by percentage, by weight or by item. Track group funds, contributions and partial or complete settlements. |
+| Business claims | Submit verified expenses, evaluate policies, record manager and finance decisions, and record reimbursement. |
+| Analytics and assistance | Explore spending, tax, currency, category and merchant breakdowns. Ask scoped questions with source citations and inspect OCR and provider usage in the Trust Meter. |
+| Telegram and mobile | Pair a private Telegram chat to upload photos and PDFs and receive outcome alerts. Capture on mobile, install the PWA on compatible browsers, or share a file into the app for upload confirmation. The offline shell provides a reconnect screen. |
+| Reports and audit history | Download workspace and group CSV and PDF statements and compatible accounting files. Trace edits, decisions and eligible totals through revisions and snapshot fingerprints. |
+| Inference controls | Route requests by provider capability, configuration and availability. Cap provider use and fall back to source evidence and review when needed. |
 
-## Architecture
+The [release evidence](#evaluation-and-engineering-evidence) identifies the hosted checks and the local workflows that used simulated services.
 
-```mermaid
-flowchart LR
-    Web["Next.js workspace and web share target"] --> API["FastAPI workspace API"]
-    Webhook["Telegram webhook"] --> API
-    Polling["Local Telegram polling consumer"] --> DB
-    API --> DB[("SQLite or PostgreSQL")]
-    API --> Storage["Local source blobs or private Supabase Storage"]
-    DB --> Worker["Durable intake worker"]
-    Worker --> Graph["LangGraph verification workflow"]
-    Graph --> Providers["Gemini, Groq or OpenRouter"]
-    Graph --> FX["Frankfurter v2 historical rates"]
-    Graph --> DB
-    API --> Snapshot["Canonical workspace and group views"]
-    DB --> Snapshot
-    Snapshot --> Output["Insights, proofs, assistant, CSV and PDF"]
-```
+## Product screenshots
 
-FastAPI starts a worker that claims persisted jobs using leases. The browser and Telegram feed the same intake path. SQLite stores originals locally by default. With private object storage enabled, originals are staged before transfer to Supabase, and the API authorizes preview and download requests. Workspace analytics, assistant answers and exports use server-side calculations. The assistant can use a provider to interpret a question into a typed query plan. The application scopes the query and computes the result. [Financial workflows](docs/FINANCIAL_WORKFLOWS.md)
+<a href="docs/evidence/release/overview.jpg"><img src="docs/evidence/release/overview.jpg" width="1000" alt="Dashboard with verified spending, known tax, review activity, trends and category charts"></a>
 
-### LangGraph workflow and selective verification
+| Mobile Verification Studio | Mobile shared expense splitting |
+| --- | --- |
+| <a href="docs/evidence/release/mobile-studio.jpg"><img src="docs/evidence/release/mobile-studio.jpg" width="240" alt="Receipt review with original evidence and editable fields"></a> | <a href="docs/evidence/release/mobile-split.jpg"><img src="docs/evidence/release/mobile-split.jpg" width="240" alt="Group balances and the bill-splitting editor"></a> |
+
+The gallery uses synthetic data from a local production build. Mobile views use Chromium emulation. Account, invitation and approval flows are documented in the workflow guide and release record. [Inbox](docs/evidence/release/inbox.jpg) · [Desktop Verification Studio](docs/evidence/release/verification-studio.jpg) · [Reconciliation](docs/evidence/release/reconciliation.jpg) · [Group balances](docs/evidence/release/group-balances.jpg) · [Assistant](docs/evidence/release/assistant.jpg) · [Reports](docs/evidence/release/reports.jpg) · [Full gallery](docs/evidence/release/README.md) · [Account and business workflows](docs/FINANCIAL_WORKFLOWS.md#accounts-and-group-access)
+
+## AI and agentic architecture
 
 ```mermaid
 flowchart TD
-    Prepare["Prepare bounded images or PDF pages"] --> OCR["Collect native PDF text and OCR evidence"]
-    OCR --> Extract["Generate schema-validated claims or use local extraction"]
-    Extract --> Match["Match claims to independent source lines"]
-    Match --> Validate["Check fields, tax and arithmetic"]
-    Validate --> Route{"Reread warranted and available?"}
-    Route -->|"Yes, once"| Verify["Request only uncertain fields and relevant pages"]
-    Verify --> Recheck["Re-match proposals and validate again"]
-    Route -->|"No"| Review{"Unresolved flags?"}
-    Recheck --> Review
-    Review -->|"Yes"| Queue["Flag for human review"]
-    Review -->|"No"| FX["Resolve historical FX"]
-    Queue --> FX
-    FX --> Save["Persist evidence and financial result"]
+    Prepare["Prepare bounded images or PDF pages"] --> Evidence["Collect native PDF text and Tesseract evidence"]
+    Evidence --> Payment{"Recognizable payment or history?"}
+    Payment -->|Yes| Context["Parse payment captions, date, direction and status"]
+    Context --> Enough{"Source evidence sufficient?"}
+    Enough -->|Yes| Check["Match field claims to source and validate"]
+    Enough -->|"Eligible confirmation fallback"| Text["Send filtered payment claims only"]
+    Enough -->|"Local evidence only"| Check
+    Payment -->|No| Receipt{"Local extraction sufficient or local-only mode?"}
+    Receipt -->|Yes| Check
+    Receipt -->|"Eligible complex document"| Vision["Request structured vision or OCR-text extraction"]
+    Text --> Check
+    Vision --> Check
+    Check --> Reread{"Eligible uncertain AI fields and budget available?"}
+    Reread -->|Once| Verify["Reread relevant pages and recheck source matches"]
+    Reread -->|No| FX["Resolve historical FX and financial eligibility"]
+    Verify --> FX
+    FX --> Outcome{"Unresolved financial flags?"}
+    Outcome -->|Yes| Human["Hold for review in Verification Studio"]
+    Outcome -->|No| Save["Persist evidence and eligible ledger result"]
+    Human -->|"Audited correction, when resolved"| FX
 ```
 
-The selective strategy considers unresolved fields, tax conflicts and total mismatches after the first validation. A successful reread can replace a field only when independent evidence supports the new value. Uncorroborated rereads can remain as alternatives for review. The graph allows at most one targeted reread per receipt. The benchmark runner also supports single-pass and always-verify strategies for comparison. [Pipeline source](apps/api/receiptor/pipeline.py)
+LangGraph coordinates preparation, OCR, extraction, evidence matching, validation, conditional rereading and FX. PDFium extracts native text and renders bounded pages. Tesseract reads images and scans, with English, French, Hindi and Japanese language data. Evidence keeps its page and available source bounds. Pydantic constrains extraction and reread responses to typed fields. The application matches proposed values against independent evidence and runs arithmetic checks before deciding eligibility. [Pipeline source](apps/api/receiptor/pipeline.py)
 
-### Provider routing
+Supported payments start with OCR and contextual parsing. The parser looks for transaction amounts near payment captions, uses repeated printed amounts for corroboration and treats conflicts as review flags. An eligible fallback for a recognized payment confirmation receives filtered fields without the screenshot or raw OCR. Straightforward receipts can finish locally too. For eligible AI-extracted receipts, one targeted reread can focus on uncertain fields and relevant pages. Only independent evidence can automatically support a replacement. Verification Studio gives the reviewer the original, alternatives and an audit trail for the decision.
 
-| Adapter | Role and eligibility |
+| Provider | Routing and recorded evidence |
 | --- | --- |
-| **Gemini** | Default primary provider when configured. The Google Gen AI SDK handles vision and structured responses. Recorded live extraction and assistant checks used `gemini-3.1-flash-lite`. |
-| **Groq** | Supports pinned vision and text routes via HTTP. Discovery checks active status and model limits. A live fallback using `qwen/qwen3.8-27b` succeeded on one synthetic fixture. |
-| **OpenRouter** | Supports pinned vision and text routes via HTTP. The adapter checks supported input modalities and structured-response capability, requires a `:free` model with zero catalog pricing, and sends a zero price cap. Discovery passed. The recorded generation probe was rate-limited with HTTP 429. |
+| Gemini | Default primary when configured. The Google Gen AI SDK handles vision and structured responses. Recorded live checks used `gemini-3.1-flash-lite`. |
+| Groq | Pinned vision and text routes via HTTP, with model checks. A live fallback on `qwen/qwen3.8-27b` succeeded on one synthetic fixture. |
+| OpenRouter | Pinned routes require eligible input modalities and structured response support. The adapter checks free model pricing and sends a zero price cap. Discovery passed and the recorded inference request was rate-limited. |
 
-The pool tries eligible vision routes before OCR-text fallbacks for documents. Pydantic validates returned JSON. The pool checks pinned model metadata, observes cooldowns, applies bounded retries and reserves inference against persisted budgets. Default application limits are 40 calls per UTC day across the service and 16 per workspace per UTC day. The Chaos Pack and unconfigured local installs use source-based extraction with zero model calls. [Provider source](apps/api/receiptor/providers.py) · [Owner configuration](OWNER_SETUP.md)
+The provider pool prioritizes eligible vision routes for complex documents, with text fallback where supported. It persists call reservations, respects cooldowns and bounds retry attempts. Default application limits are 40 calls per UTC day across the service and 16 per workspace. Local extraction saves quota, avoids provider latency and keeps routine document evidence local to the application. The assistant can use a provider to produce a typed query plan, which server-side code scopes and evaluates. [Provider implementation](apps/api/receiptor/providers.py) · [Owner configuration](OWNER_SETUP.md)
 
-## Financial correctness and security
+## PhonePe OCR case study
 
-### OCR, tax and historical FX
+| Private sample | Diagnosed failure | Verified local outcome |
+| --- | --- | --- |
+| Dark mode | The rupee glyph read as a percent sign, the header date was missed, and proposed amount, currency and date lacked independent matches. | Bounded source reads recovered the date and corroborated the printed **INR 50**. |
+| Light mode | Block OCR merged the merchant and amount tokens with the icon. The claims failed independent matching. | Sparse merchant OCR and bounded amount crops corroborated the printed **INR 150**. |
 
-PDFium extracts native text and renders bounded page images. Tesseract handles scans and images with English, French, Hindi and Japanese language data. Evidence retains its source page and available bounds. The review surface distinguishes missing, weak and conflicting values from supported claims.
+Contextual parsing ignored an INR 10,000 promotion. Repeated printed amounts corroborated one payment per screenshot. Tax and subtotal stayed unknown, and both results remained held until merchant purpose was confirmed. The two confirmed payments contributed **INR 200** combined. Corrected local processing made zero AI calls. In the subsequent release, both retained **20/20** exact checks across the combined private comparison. These two examples establish a regression check for those layouts. The private originals, raw OCR, transaction identifiers and account details stay local. [Corrective release](BUILD_STATUS.md#payment-screenshot-corrective-release) · [Redacted comparison](docs/evidence/release/verification-studio-ocr.json)
 
-The finance layer uses Python `Decimal` and ISO 4217 currency precision. It reconciles line items and supported GST, VAT and sales-tax components, including test fixtures with inclusive and exclusive GST. It preserves printed values when the arithmetic disagrees and displays derived or reviewed amounts with their provenance. Frankfurter v2 supplies historical FX, with the requested date, observed date, pair and source recorded. Same-currency conversion uses an explicit identity rate. The default maximum age for a previous observation is seven days. Expenses without an eligible rate stay FX-pending. Per-receipt conversions use half-up rounding. [Finance](apps/api/receiptor/finance.py) · [FX implementation](apps/api/receiptor/fx.py) · [Frankfurter methodology](https://frankfurter.dev/methodology/)
+## Financial correctness
 
-### Payment links and group obligations
+- **Money and tax.** Python `Decimal`, ISO 4217 currency precision and half-up rounding preserve exact money values, original currency and converted totals. The engine reconciles available line items and tax components, including inclusive and exclusive GST. Printed totals remain visible when a derived sum disagrees. Unknown tax stays null and displays separately from explicit zero tax. Expense category is an inference until reviewed.
+- **Historical FX.** Frankfurter v2 supplies historical reference rates. Each snapshot keeps the requested date, observed date, currency pair, rate and source. Same-currency identity is explicit. The default maximum lookback for a previous observation is seven days. Missing or ineligible rates keep cross-currency contributions pending. [Finance engine](apps/api/receiptor/finance.py) · [FX implementation](apps/api/receiptor/fx.py)
+- **Eligibility and duplicates.** Verified spending uses supported merchant, date, currency and total, passes available arithmetic checks, and resolves applicable duplicate, payment-purpose and FX decisions. An exact repeat is excluded. Likely semantic duplicates and uncertain links remain reviewable. Pending and excluded documents stay visible with their original evidence.
+- **Canonical payments.** Full references can group transfer evidence when the date, currency, amount, direction and status agree. Suggestions use the original currency, amount, normalized merchant and dates within seven days. Confirmed posted debits update the expense's payment coverage. A confirmed outgoing merchant payment can become the canonical expense when appropriate. Failed or pending payments and ordinary incoming credits remain outside spending. A verified refund credit note adjusts the ledger once, with refund payment evidence linked to it.
+- **Accounting boundary.** Personal transfers, group contributions, reimbursements and internal settlements are tracked as their own events. Workspace totals, proof views, assistant answers and exports are derived from the same scoped ledger snapshot and trace back to records and audit history. [Financial workflows](docs/FINANCIAL_WORKFLOWS.md)
 
-- **Payment evidence.** The importer keeps the original UTF-8 CSV privately and retains row references. A shared full transaction reference groups records when date, amount, currency, direction and status agree. Suggested receipt links use merchant, currency, amount and dates within seven days and require confirmation. Multiple posted debits can cover part or all of a verified expense. Failed or pending payments, ordinary incoming transfers and order confirmations remain outside verified spending.
-- **Expense splits.** Group calculations use integer minor units. Equal, percentage and weighted splits use largest remainders with ties resolved in participant order. For example, ₹100 split three ways becomes ₹33.34, ₹33.33 and ₹33.33. Item splits assign selected lines to participants and proportionally allocate any adjustment to the receipt total. Payers and owed shares are recorded separately.
-- **Transfers and funds.** A confirmed settlement updates the two participant balances by equal and opposite amounts. Pending transfers leave balances unchanged until confirmation. Group advances, fund-paid expenses, returns and reimbursements have their own cash ledger. Allocation and transfer changes carry revisions and history. The original receipt’s workspace spending contribution stays the same. [Accounting and reconciliation details](docs/FINANCIAL_WORKFLOWS.md)
+## Shared expenses and group collaboration
 
-### Data protection and auditability
+Account-enabled deployments use verified Supabase identities. A user can save an existing guest workspace in place, keeping records, splits, history and Telegram pairing. A group owner can issue a one-use, 24-hour invitation for a specific participant. Members can view the shared group, allocate eligible receipts from their own workspaces and propose contributions or settlements for confirmation. Original documents remain privately scoped.
 
-- **Workspace boundaries.** Guest bearer credentials are held in browser session storage, hashed on the server, and checked on scoped reads and writes. PostgreSQL migrations enable row-level security and remove app-table grants from the Data API roles. Workspace deletion revokes access and schedules cleanup. Workspaces expire after ten days.
-- **Private sources.** Public mode requires PostgreSQL, an HTTPS frontend origin and private Supabase Storage configuration. Provider, storage and bot keys stay server-side. Configured providers can receive bounded image pages, OCR text, or assistant prompts. Use synthetic or explicitly permitted documents for evaluation.
-- **Traceable changes.** Mutations use revision checks, request keys where applicable, and persisted history. Report fingerprints identify the underlying scope and record revisions. CSV exports escape formula-like text fields. Confidence ratings are heuristic.
-- **Capture boundaries.** Telegram pairing uses expiring one-time codes and checks private-chat bindings and update IDs. The webhook verifies the configured Telegram secret. The service worker caches a public reconnect page. Compatible share-target intake holds the file temporarily in memory until the user confirms upload.
+The group engine records who paid and who owes separately. It supports multiple payers and equal, exact, percentage, weighted and item-level splits in integer minor units. Group funds record advances, eligible fund payments, reimbursements and returns. Confirmed partial and full settlements update the two members' balances. Pending transfers await confirmation.
 
-## Run locally
+For a **₹900** expense split equally among Asha, Dev and Mira, Asha pays ₹600 and Dev pays ₹300 at the merchant. Asha is owed ₹300, Dev is even, and Mira owes ₹300. When Mira confirms a ₹100 repayment to Asha, the outstanding balance falls to ₹200. A final ₹200 settles it. Workspace merchant expenditure stays **₹900** throughout.
 
-Install Git, Node.js 22 and npm, Python 3.12 and uv, Tesseract with the four language packs, and fonts for PDF export. [Node.js](https://nodejs.org/en/download) · [uv installation](https://docs.astral.sh/uv/getting-started/installation/)
+Groups have one original currency. The account and collaboration workflow has simulated-identity coverage. Hosted email, OAuth and multi-user flows require separate acceptance. [Group workflow](docs/FINANCIAL_WORKFLOWS.md#accounts-and-group-access) · [Accounts release evidence](BUILD_STATUS.md#accounts-collaboration-claims-and-accounting-release)
 
-On Debian or Ubuntu, install the OCR and font packages:
+## Corporate expense management
 
-```sh
-sudo apt-get update
-sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra \
-  tesseract-ocr-hin tesseract-ocr-jpn fonts-dejavu-core fonts-noto-core fonts-noto-cjk
-```
+**Expense claim → Financial verification → Policy evaluation → Authorized decision → Reimbursement recording**
 
-Clone the repository and install the locked dependencies:
+A business administrator assigns employee, manager or finance roles. Employees submit claims against verified receipts. Policy checks cover category limits, restricted categories, receipt requirements and an optional threshold for finance review. Managers record approvals or rejections and explain policy exceptions. Finance can record reimbursement following approval. Authorized reviewers see the claim's selected supporting document and the decision history.
 
-```sh
-git clone https://github.com/ashutosh-tanguria/edvince-hackathon.git
-cd edvince-hackathon
-cp .env.example .env
-uv sync --project apps/api --python 3.12 --frozen
-npm --prefix apps/web ci
-```
+Financial verification establishes the expense amount and source. The business decision records whether the organization approves the claim under its policies. Reimbursement moves the claim from approved to recorded as reimbursed after payment outside the application. [Business workflow](docs/FINANCIAL_WORKFLOWS.md#business-claims)
 
-Start the API and web app in separate terminals from the repository root:
+## Financial assistant and analytics
 
-```sh
-# Terminal 1
-scripts/dev-ocr.sh uv --directory apps/api run --frozen uvicorn receiptor.main:app \
-  --host 127.0.0.1 --port 8000 --no-access-log
-```
+The assistant recognizes supported questions locally and can use configured AI to interpret other questions into typed intents. Server code applies workspace or group authorization and scope, then computes answers from the canonical ledger. Supported scopes include date range and reporting currency, with spending, merchants, categories, known tax, payments and group balances. A cited answer links to relevant receipt evidence. Compound questions can combine up to four supported intents over one snapshot.
 
-```sh
-# Terminal 2
-npm --prefix apps/web run dev -- --hostname 127.0.0.1
-```
+Try **“What is my verified spending?”** or **“How much did I spend on food?”**. The dashboard also shows trends, merchant and category breakdowns, currency views and tax summaries. Matching scopes in Reports use the same inclusion decisions and fingerprint. [Assistant implementation](apps/api/receiptor/assistant.py) · [Hosted ledger checks](docs/evidence/release/verification-studio-hosted-browser.json)
 
-Open [http://localhost:3000](http://localhost:3000) and check API readiness at [http://localhost:8000/ready](http://localhost:8000/ready). The default OCR workspace stores data in `.receiptor/local.sqlite3`. Local API documentation is available at `/docs`. The included sample flow needs no provider credentials. Lookups for foreign-currency receipts use the online Frankfurter API.
+## Telegram integration
 
-### Environment configuration
+- **Pair and capture.** Create an expiring one-use link in **Capture → Telegram** and start the bot in a private chat. Send a JPEG, PNG or PDF to the same durable intake path as web uploads. Use `/status` or `/pending` to check progress. Alerts begin with a financial outcome, review requirement or actionable failure.
+- **Review and verification.** Ambiguous outgoing payments can produce a review-required alert. A held payment that becomes verified can produce a verified outcome. Use the receipt button in a browser session with authorized workspace access. `/report` retrieves the workspace CSV and `/disconnect` revokes pairing.
+- **Preferences and delivery.** Choose outcome, review, failure, reconciliation, group or AI usage alerts. Quiet hours defer sends. Optional daily and weekly summaries follow the selected timezone. A persisted outbox binds each event to its private pairing, checks current preferences, deduplicates events and retries explicit transient errors and rate limits. Ambiguous sends are held as uncertain. External delivery is best effort.
+- **Operating modes.** Use one local polling consumer or a hosted HTTPS webhook with Telegram's shared secret. Configure the bot in the server environment, keep polling stopped in webhook mode and use synthetic files to check the workspace outcome. Recorded hosted Bot API acknowledgements cover review and an earlier financial outcome. The latest held-to-verified transition, retries and deduplication were exercised with simulated Bot API responses. A fresh hosted transition still needs an authorized paired test chat. [Bot setup](OWNER_SETUP.md#optional-telegram-owner-setup) · [Telegram Bot API](https://core.telegram.org/bots/api)
 
-| Setting | How to configure it |
+## Reports and accounting compatibility
+
+Workspace CSV and PDF statements use the selected ledger scope. Group CSV and PDF statements use the group allocation and transfer snapshot. Fingerprints let readers compare versions and scope across outputs. They are consistency checks.
+
+| File export | Scope and format |
 | --- | --- |
-| `DATABASE_URL`, `PUBLIC_MODE` | Leave the URI blank and public mode off for local SQLite. Use a complete PostgreSQL URI for authorized public hosting. |
-| `FRONTEND_ORIGIN`, `NEXT_PUBLIC_API_BASE_URL` | Defaults are `http://localhost:3000` and `http://localhost:8000`. Set the exact browser origin in the root `.env`. If the API URL changes, put only the public base URL in `apps/web/.env.local`. |
-| Provider API keys and model IDs | Set `GEMINI_API_KEY` and `GEMINI_MODEL`, or the corresponding Groq or OpenRouter key and vision/text model settings. Enable `AI_FREE_TIER_CONFIRMED=true` once account eligibility is verified. Keep `AI_ALLOW_PAID_MODELS=false`. Adjust provider order and call caps in `.env`. |
-| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_RECEIPTS_BUCKET` | Leave storage credentials blank for local originals. Authorized public mode requires a private bucket and a server-side key. |
-| `TELEGRAM_ENABLED`, `TELEGRAM_MODE`, bot credentials | Telegram is disabled by default. Configure the bot in the root `.env` and follow the pairing steps below. |
+| Generic accounting CSV | Eligible ledger rows with original amounts, known tax, blank unknown tax, source references and fingerprint. |
+| Zoho Books mapping CSV | Positive expenses for manual expense-field mapping. |
+| QuickBooks bank-upload CSV | Three columns with negative expenses and positive refunds. |
+| TallyPrime journal XML | Balanced journal vouchers for existing ledgers in the same base currency. |
 
-See the full [environment template](.env.example) and [owner setup guide](OWNER_SETUP.md).
+These integrations are file-based. Formats were structurally checked, and hosted tests verified eligible contributions against the ledger. Imports into the named accounting applications remain unverified. [Accounting workflow](docs/FINANCIAL_WORKFLOWS.md#accounting-export)
 
-### Try the demo
+## System architecture
 
-1. Choose **Try the Chaos Pack**, then open a cropped receipt in **Verification Studio** and compare the review flags with the source.
-2. Start a standard workspace. Upload `clean_gst.png`, `payment_success.png` and `payment_history.png`, then import `transactions.csv` in **Reconciliation**. Confirm the suggested link and compare payment coverage with the verified ₹850 spending total.
-3. Create a group in **Shared expenses**, allocate the receipt and record a partial settlement. Compare the group balances with the group CSV or PDF.
-4. In **Assistant**, ask **How much did I spend on food?** and open a cited receipt. In **Reports**, download the workspace statement and compare the snapshot fingerprint. [Bundled sample files](fixtures/samples)
+```mermaid
+flowchart LR
+    Web["Next.js web app and PWA"] --> API["FastAPI<br/>Workspace, group and business authorization"]
+    Web --> Auth["Supabase Auth"]
+    API -->|"Verify account identity"| Auth
+    Bot["Telegram Bot API"] -->|"Authenticated webhook or local polling"| API
+    API --> DB[("PostgreSQL or local SQLite<br/>Records, jobs and notification outbox")]
+    API --> Storage["Private Supabase Storage or local originals"]
+    DB --> Worker["Intake worker claims persisted jobs"]
+    Worker --> Storage
+    Worker --> Graph["LangGraph verification"]
+    Graph --> OCR["Tesseract and PDFium"]
+    Graph --> Providers["Gemini, Groq and OpenRouter"]
+    Graph --> FX["Frankfurter historical FX"]
+    Graph --> DB
+    API --> Ledger["Canonical financial engine"]
+    DB --> Ledger
+    Ledger --> Views["Analytics, assistant and reporting"]
+    DB --> Sender["Outbox sender"]
+    Sender --> Bot
+```
 
-### Financial verification
+FastAPI starts a worker that claims persisted jobs using leases. In hosted mode originals are staged before private object storage transfer. Source requests pass through FastAPI authorization. Reprocessing uses the stored original, keeps confirmed fields and prior audits, and preserves the existing ledger contribution while work is in progress. [Deployment and persistence](docs/DEPLOYMENT.md)
 
-Receiptor automatically verifies an eligible expense when the merchant, date, currency and printed total have independent OCR or PDF evidence, available arithmetic checks pass, duplicate decisions are resolved and a valid historical rate is available. A missing breakdown is labeled unavailable. Conflicting amounts and genuinely ambiguous claims stay in review. LangGraph can request one targeted model reread. A replacement needs independent source evidence.
-
-Category and tax have their own status. A receipt may be financially verified with an inferred category or appear under **Uncategorized**. Missing tax stays unknown. **Verification Studio** shows the acceptance reason and evidence in the receipt history, and accepts audited corrections. Confirmations and transaction histories remain payment evidence. Incoming credits stay outside spending, and a confirmed link to a refund credit note never reduces the ledger twice. Older unresolved payment screenshots can use **Reread payment source** to run the updated OCR on the saved original.
-
-### Telegram notifications
-
-Open **Capture → Telegram notifications** to choose financial outcomes, review alerts, processing failures, reconciliation, shared expenses or AI usage alerts. The bot stays quiet during intake and processing. Spending summaries are opt-in. Spending summaries use the selected workspace reporting period and deliver daily at 09:00 or weekly on Mondays at 09:00 in the selected time zone. Quiet hours defer delivery. Delivery resumes when Render wakes and catches up with one current summary per due workspace. [Render Free hosting behavior](https://render.com/docs/free#spinning-down-on-idle)
-
-The Telegram delivery loop sends committed outcomes from web, mobile and Telegram capture, shared expenses and reconciliation. Each receipt outcome keeps its own Telegram message and receipt button. The PostgreSQL outbox binds notifications to the original private pairing, uses stable event IDs, checks revocation and current preferences before sending, and retries explicit transient failures and Telegram flood limits. An interrupted or ambiguous send is marked uncertain because Telegram does not offer sender-provided idempotency keys. Links use the app's normal workspace authorization. A receipt link opens the record in a browser session that already has its workspace access. [Telegram Bot API](https://core.telegram.org/bots/api#sendmessage)
-
-Use `/start` to pair, `/help` for commands, `/status [receipt]` and `/pending` for processing or review, `/summary` for spending, `/groups` and `/balances` for shared expenses, `/report` for the workspace CSV, `/notifications` for preferences and `/disconnect` to revoke the pairing. AI usage alerts report the applicable daily workspace or service call cap and its midnight UTC reset. The Trust Meter shows recorded extraction providers, OCR-only documents and unsuccessful provider attempts.
-
-### Telegram BotFather setup
-
-1. Open [@BotFather](https://t.me/BotFather), run `/newbot`, and choose a bot name and username. Put the token in the ignored root `.env` as `TELEGRAM_BOT_TOKEN`. Set `TELEGRAM_BOT_USERNAME` without the leading `@`.
-2. Set `TELEGRAM_ENABLED=true` and `TELEGRAM_MODE=polling`. Start or restart the API with those settings. Run one polling consumer alongside it, using the same root `.env` and database:
-
-   ```sh
-   scripts/dev-ocr.sh uv --directory apps/api run --frozen python -m receiptor.telegram_poll
-   ```
-
-3. In a standard workspace, open **Capture → Telegram**, create a pairing link, and press **Start** in the private bot chat within ten minutes.
-4. Send a synthetic JPG, PNG or PDF. Open the queued notification or check processing with `/status`, inspect the workspace in the browser, and use `/report` for the workspace CSV. Disconnect from the chat with `/disconnect` or revoke pairing from the web workspace.
-
-For authorized HTTPS hosting, stop polling before switching to webhook mode. Configure `TELEGRAM_WEBHOOK_SECRET` and register `/api/telegram/webhook` with the matching Telegram secret token. The hosted rollout preserves the existing bot registration and pairing. [Owner bot setup](OWNER_SETUP.md#optional-telegram-owner-setup) · [Telegram Bot API](https://core.telegram.org/bots/api)
-
-## Technology stack and repository structure
+## Technology stack
 
 | Layer | Tools and dependencies |
 | --- | --- |
-| Web | Next.js 16, React 19, TypeScript, Tailwind CSS 4, PostCSS, Recharts, Lucide, Fontsource Inter and Instrument Serif, web manifest and service worker |
-| API and AI | Python 3.12, FastAPI, Uvicorn, Pydantic and Pydantic Settings, python-multipart, LangGraph, Google Gen AI SDK, HTTPX for provider APIs |
-| Documents and accounting | Tesseract, pypdfium2/PDFium, Pillow, `Decimal`, `iso4217`, Frankfurter v2, fpdf2, uharfbuzz, DejaVu and Noto fonts |
-| Persistence and delivery | SQLAlchemy, SQLite, PostgreSQL with psycopg, private Supabase Storage, Telegram Bot API, Docker, Render and Vercel deployment configuration |
-| Build and tests | uv, npm, Ruff, pytest, ESLint, TypeScript checks, Playwright and Chromium |
+| Frontend | Next.js 16.5.1, React 19.3.1, TypeScript 6.0.3, Tailwind CSS 4, PostCSS, Recharts, Lucide, Fontsource Inter and Instrument Serif, web manifest and service worker |
+| Backend | Python 3.12 runtime, FastAPI 0.167.0, Uvicorn, Pydantic 2.14.4, Pydantic Settings and python-multipart |
+| Orchestration and providers | LangGraph 1.3.2, Gemini via Google Gen AI SDK, Groq and OpenRouter via HTTPX |
+| Document processing | Tesseract, pypdfium2 5.15.2, Pillow, fpdf2, uharfbuzz and DejaVu and Noto fonts |
+| Finance and integrations | Python `Decimal`, integer minor units, `iso4217`, Frankfurter v2 and Telegram Bot API |
+| Persistence and identity | SQLAlchemy, SQLite, PostgreSQL via psycopg, Supabase Auth and private Supabase Storage |
+| Testing and tooling | uv, npm, Ruff, pytest, ESLint, TypeScript checks, Playwright 1.66.0 and Chromium |
+| Hosting | Vercel frontend, Render Docker API and Supabase database, authentication and object storage |
 
-```text
-apps/api/receiptor/   FastAPI, job worker, extraction graph, storage and accounting
-apps/api/tests/       Backend, provider, ledger, group and Telegram regression tests
-apps/web/app/         Next.js workspace, review, capture, analytics and reports
-apps/web/public/      Offline shell, service worker and app icons
-apps/web/tests/       Playwright browser journeys
-fixtures/            Original synthetic documents, bank CSV and expected fields
-scripts/             Local OCR wrapper, smoke tests and benchmark runners
-docs/                 Financial workflows, deployment instructions and evidence
-specs/                Product requirements and release checklists
-reference/            Planning blueprint and source register
-render.yaml          Render blueprint with automatic deploys disabled
-```
+Exact application dependency pins are in the [frontend lockfile](apps/web/package-lock.json) and [backend lockfile](apps/api/uv.lock).
 
-Dependency versions are pinned by the [frontend lockfile](apps/web/package-lock.json) and [backend lockfile](apps/api/uv.lock).
+## Evaluation and engineering evidence
 
-## Verification and benchmarks
+The **December 13, 2026 Verification Studio release** recorded **78 backend tests passing** and **10 Chromium journeys passing** across the initial run and targeted reruns. Frontend lint, type checking and build also passed. These are recorded release checks. [Build status](BUILD_STATUS.md#verification-studio-release)
 
-The financial verification and Telegram release passed **64 backend tests**, **eight Chromium journeys**, frontend lint, type checking and production build, and a PostgreSQL migration from schema 7 to 8. A live Render and Vercel smoke verified spending, credit exclusion, notification preference authorization, private originals, a cited Gemini answer and matching CSV. Bot delivery, replay and rate limits were exercised with a simulated Telegram API. [Build status](BUILD_STATUS.md) · [Hosted smoke evidence](docs/evidence/release/hosted-automation-smoke.json)
-
-Release verification on **December 12, 2026** passed **62 backend tests** and **seven Chromium journeys**. Next.js lint, type checking and production build, Ruff lint and format checks, and the production npm audit completed successfully. A fresh checkout also passed locked dependency installation, the 62 backend tests, and frontend lint, type checking and build. The fresh six-file API smoke passed seven assertions plus workspace isolation and retrieved live USD/INR and EUR/INR observations. The browser suite used isolated local OCR with previously observed FX. Telegram pairing, polling, webhook authentication and replay tests used simulated Bot API responses. [Release evidence](docs/evidence/release/README.md) · [Fresh smoke results](docs/evidence/release/fresh-smoke.json)
-
-| Evaluation | Actual result |
+| Check | Recorded result |
 | --- | --- |
-| Existing OCR regression over 11 synthetic documents | **48/48** labeled checks, **4/11** routed to review, **53** source references resolved, **0** inference calls. |
-| Seven synthetic layouts, local OCR | **44/44** labeled checks with zero inference calls, including the previously unresolved wallet amount and a recreated INR 5,000 incoming credit. |
-| Live Gemini development benchmark over 11 synthetic receipts | **46/48** exact labeled fields in both arms. Single-pass used **11** calls and selective used **16**. |
-| Live Gemini comparison on three risk cases | Each strategy matched **11/11** labels and routed **3/3** to review. Single-pass used **3** calls, selective **6**, and always-verify **6**. The arms shared primary replies, yielding **9** actual requests. |
-| Live Gemini API smoke | **Two actual requests** extracted a synthetic ₹850 receipt and interpreted a cited question. The answer and CSV matched the workspace fingerprint. |
-| Live Groq fallback and OpenRouter probe | Groq matched **6/6** labeled fields on one fallback fixture. OpenRouter discovery succeeded and the recorded generation request returned **HTTP 429**. |
+| OCR regression | The two private PhonePe screenshots matched **20/20** combined checks both before and after the latest release. On **13 synthetic layouts**, local OCR increased from **63/91 to 91/91** labeled checks with zero AI calls. The cropped wallet stayed unresolved on date and currency. The handwriting-style sample used slanted type. [Redacted OCR comparison](docs/evidence/release/verification-studio-ocr.json) |
+| Hosted mixed batch | Seven checks over six synthetic files. One successful Gemini Flash Lite fallback, real USD and EUR historical FX, source privacy, corrections, citations and CSV/PDF fingerprint parity. [Hosted smoke](docs/evidence/release/verification-studio-hosted-smoke.json) |
+| Hosted payment and review | Production Chromium at 390 and 1440 px verified a single INR 240 contribution after purpose confirmation. The duplicate stayed excluded. Reprocessing preserved the original, the user's correction and unknown tax and subtotal. Source authorization and CSV, PDF and accounting parity passed. Payment extraction used zero model calls. [Hosted browser checks](docs/evidence/release/verification-studio-hosted-browser.json) |
+| Account, group and business permissions | Local browser journey with simulated identity exercised guest claim, invitations, roles and business access. PostgreSQL 18 migration rehearsal upgraded schema 8 to 11 and checked RLS and Data API grants for the added tables. [Accounts release](BUILD_STATUS.md#accounts-collaboration-claims-and-accounting-release) |
+| Telegram | Simulated Bot API checks covered held-to-verified delivery, deduplication, retries, preferences and receipt links. Hosted records show earlier Bot API acknowledgements. [Release record](BUILD_STATUS.md#verification-studio-release) |
 
-These are synthetic development measurements. The additional rereads produced the same labeled accuracy on the measured cases. Local PostgreSQL migration testing upgraded schema 3 to 7, preserved an existing workspace, and checked row-level security and Data API grants across **21 tables**. Separate live Supabase Storage tests verified private upload/download and anonymous denial. The configured hosted database passed a read-only connection probe. [OCR regression](docs/evidence/release/ocr-regression.json) · [Layout challenge](docs/evidence/release/layout-challenge.json) · [Three-arm comparison](docs/evidence/release/live-three-arm.json) · [Live API smoke](docs/evidence/release/live-api-smoke.json) · [Provider and storage evidence](docs/evidence/README.md)
+<details>
+<summary>Earlier extraction benchmarks and reproduction commands</summary>
 
-Reproduce the local checks from a fresh local clone. Free ports 3000 and 8000 first so Playwright can start its own local OCR API and production frontend.
+| Development experiment | Recorded measurement |
+| --- | --- |
+| Local OCR regression, 11 synthetic documents | **48/48** labeled checks, 4/11 routed to review, 53 source references and zero inference calls. [Results](docs/evidence/release/ocr-regression.json) |
+| Local OCR, seven synthetic layouts | **44/44** labeled checks with zero inference calls. [Results](docs/evidence/release/automation-layouts.json) |
+| Live Gemini, 11 synthetic receipts | **46/48** exact labeled fields in both arms. Single pass used 11 calls and selective verification used 16. [Combined evidence](docs/evidence/README.md) |
+| Live Gemini, three risk cases | **11/11** labels and 3/3 sent to review in each arm. Single pass used 3 calls, selective used 6 and always-verify used 6. Shared primary responses brought actual requests across the experiment to 9. [Three-arm results](docs/evidence/release/live-three-arm.json) |
+| Provider fallback | A live Groq fallback matched **6/6** labeled fields on one fixture. OpenRouter discovery succeeded and the recorded generation request returned **HTTP 429**. [Groq evidence](docs/evidence/live-provider-fallback.json) · [OpenRouter evidence](docs/evidence/live-openrouter-probe.json) |
+
+Exact-match accuracy stayed the same after additional rereading in the recorded paired experiment. Each result belongs to its own development dataset.
+
+Run these from the repository root after local setup. Free ports 3000 and 8000 before Playwright starts its isolated services.
 
 ```sh
-scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q
+scripts/dev-ocr.sh uv --directory apps/api run --frozen pytest -q --tb=short
 uv --directory apps/api run --frozen ruff check receiptor tests ../../scripts
 uv --directory apps/api run --frozen ruff format --check receiptor tests ../../scripts
 npm --prefix apps/web run lint
@@ -283,25 +248,113 @@ scripts/dev-ocr.sh apps/api/.venv/bin/python scripts/evaluate.py --mode ocr --sy
 scripts/dev-ocr.sh apps/api/.venv/bin/python scripts/evaluate_document_layouts.py --synthetic-only
 ```
 
-For a configured provider, `scripts/evaluate.py --mode discover` checks model metadata without spending inference calls. The documented paired benchmark spends real provider quota. [Evaluation commands and account requirements](OWNER_SETUP.md)
+Provider discovery with `scripts/evaluate.py --mode discover` checks metadata without an inference call. The live paired experiment uses provider quota. [Evidence index](docs/evidence/README.md) · [Evaluation and provider setup](OWNER_SETUP.md)
 
-## Deployment and release status
+</details>
 
-1. Prepare a private Supabase bucket and PostgreSQL connection. Apply the versioned schema with `uv --directory apps/api run --frozen python -m receiptor.migrate` at authorized setup or let the API apply it on first startup.
-2. Configure the Render API using [render.yaml](render.yaml) or the [API Dockerfile](apps/api/Dockerfile). Set server secrets and `PUBLIC_MODE=true`. The blueprint enables automatic deploys from the linked branch. Startup applies the additive notification migration (version 8).
-3. Configure the Vercel frontend with `apps/web` as its root and set `NEXT_PUBLIC_API_BASE_URL` to the HTTPS API origin. Set the API’s `FRONTEND_ORIGIN` to the matching Vercel origin.
-4. After an authorized release, run hosted smoke with `--synthetic-only --require-hosted` against both public URLs. Verify readiness, production inference, private original downloads and cold-start recovery. [Full deployment commands](docs/DEPLOYMENT.md) · [Submission handoff](SUBMISSION_HANDOFF.md)
+## Run locally
 
-See the latest build checkpoint for hosted release and notification verification. Browser tests use mobile emulation. Native install and share on physical devices remain unverified. [Build status](BUILD_STATUS.md)
+Use Git, Node.js 22 and npm, Python 3.12 and uv, Tesseract with language packs, and fonts for PDF export. [Node.js](https://nodejs.org/en/download) · [uv installation](https://docs.astral.sh/uv/getting-started/installation/)
 
-### Known limitations
+On Debian or Ubuntu:
 
-Unclear or unusual receipts, unsupported payment layouts and ambiguous dates, amounts, or currencies can require review. Statement CSV imports are limited to 50 rows per batch. Groups use one original currency, one workspace owner, and named participants. Separate participant logins, cross-currency settlement, and automated budget or policy features are outside this release. The offline shell requires reconnection for processing and reports. [Build status and remaining gates](BUILD_STATUS.md)
+```sh
+sudo apt-get update
+sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra \
+  tesseract-ocr-hin tesseract-ocr-jpn fonts-dejavu-core fonts-noto-core fonts-noto-cjk
+```
 
-## Credits and AI assistance
+```bash
+git clone https://github.com/ashutosh-tanguria/Receiptor-AI.git
+cd Receiptor-AI
+cp .env.example .env
+uv sync --project apps/api --python 3.12 --frozen
+npm --prefix apps/web ci
+```
 
-**Ashutosh Tanguria · IIT Kharagpur**
+Start the API and web app in separate terminals from the repository root.
 
-Receiptor AI received **extensive assistance from ChatGPT, Claude and OpenAI Codex**. ChatGPT and Codex supported engineering and documentation across the project, including frontend and backend implementation, test creation, debugging, evaluation, and deployment preparation. Claude supplied the original planning blueprint. Gemini, Groq and OpenRouter are separately documented here as application inference providers. [Planning blueprint](reference/Claude-original-blueprint.md) · [Edvinci rules and AI disclosure requirement](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules)
+```sh
+scripts/dev-ocr.sh uv --directory apps/api run --frozen uvicorn receiptor.main:app \
+  --host 127.0.0.1 --port 8000 --no-access-log
+```
 
-The project uses the third-party libraries listed in the stack above and credits the provider APIs, Frankfurter historical rates, Supabase, and the Telegram Bot API. The original synthetic receipts, screenshots, CSVs and expected values come from the supplied project fixture pack and the release layout challenge. No external receipt corpus is bundled. Inter and Instrument Serif are distributed under the SIL Open Font License. [Source and API references](reference/SOURCES.md) · [Fixture notes](fixtures/README.md) · [Layout challenge generator](scripts/evaluate_document_layouts.py)
+```sh
+npm --prefix apps/web run dev -- --hostname 127.0.0.1
+```
+
+Open [the local app](http://localhost:3000) and check [API readiness](http://localhost:8000/ready). The default SQLite file is `.receiptor/local.sqlite3`. Source OCR, the Chaos Pack, review, ledger calculations, supported local assistant intents and exports work without AI credentials. Foreign-currency lookups use the online Frankfurter API.
+
+<details>
+<summary>Environment and account configuration</summary>
+
+| Setting | Configuration |
+| --- | --- |
+| `DATABASE_URL`, `PUBLIC_MODE` | Default to local SQLite and non-public mode. Public hosting uses PostgreSQL. |
+| `FRONTEND_ORIGIN`, `NEXT_PUBLIC_API_BASE_URL` | Defaults are `http://localhost:3000` and `http://localhost:8000`. Set the exact frontend origin on the API. Put any changed public API base URL in `apps/web/.env.local`. |
+| AI provider keys and model IDs | Optional. Configure the provider and model in the root `.env`. Enable `AI_FREE_TIER_CONFIRMED` after verifying eligibility and keep `AI_ALLOW_PAID_MODELS=false` for free routes. |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_RECEIPTS_BUCKET` | Used by the backend for private hosted originals. Leave storage credentials blank for local originals. |
+| `SUPABASE_AUTH_PUBLISHABLE_KEY` | Backend publishable Auth key for the configured Supabase project. |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Frontend account settings for the same Auth project. |
+| `NEXT_PUBLIC_SUPABASE_GOOGLE` | Enable only after configuring Google OAuth and its Supabase callback. |
+| `TELEGRAM_ENABLED`, `TELEGRAM_MODE`, bot credentials | Optional server-side configuration. To start the local consumer, run `scripts/dev-ocr.sh uv --directory apps/api run --frozen python -m receiptor.telegram_poll`. |
+
+[Environment template](.env.example) · [Owner setup](OWNER_SETUP.md) · [Deployment and account setup](docs/DEPLOYMENT.md#enable-permanent-accounts-on-the-existing-supabase-project)
+
+</details>
+
+### Try the included demo
+
+1. Choose **Try the Chaos Pack**, then inspect a cropped receipt and its review flags in **Verification Studio**.
+2. In a standard workspace, upload `clean_gst.png`, `payment_success.png` and `payment_history.png`. Import `transactions.csv` in **Reconciliation**, confirm the suggested payment link and compare coverage with the verified ₹850 total.
+3. In **Shared expenses**, allocate the receipt to a group and record a partial settlement. Compare the balances with the group statement.
+4. In **Assistant**, ask **“What is my verified spending?”** and open a cited receipt. Download a matching statement in **Reports**. [Bundled demo files](fixtures/samples)
+
+## Security and privacy
+
+- The API checks workspace access on scoped routes and checks membership or business roles on collaboration routes. The server verifies Supabase identities. Guest tokens are hashed server-side. Claiming a guest workspace revokes its guest token. Unclaimed guest workspaces expire after ten days. Account-owned workspaces survive guest expiry.
+- Public hosting uses private object storage and authorizes each source preview and original-file request. PostgreSQL migrations enable RLS and remove app-table grants from Data API roles. Provider, storage and Telegram secrets stay server-side. Configured external AI providers may receive image pages, OCR-derived data or assistant prompts. Use synthetic or explicitly permitted files in the public demo.
+- One-use pairing codes and invitation links are time-limited. The Telegram webhook checks its configured secret and the worker rechecks private-chat binding. Revision checks and audit events trace financial edits and decisions. CSV exports escape formula-like values, and the provider pool enforces usage limits. [Deployment controls](docs/DEPLOYMENT.md) · [Financial workflows](docs/FINANCIAL_WORKFLOWS.md#accounts-and-group-access)
+
+## Deployment
+
+| Service | Existing deployment |
+| --- | --- |
+| Vercel | Next.js project rooted at `apps/web` with the Render base URL configured. |
+| Render | Docker API using the repository root as build context and `/health` for liveness. The blueprint sets `autoDeployTrigger: commit`. Readiness checks database, OCR and private storage configuration. |
+| Supabase | PostgreSQL and a private receipts bucket. Supabase Auth powers accounts where the publishable-key and email settings are enabled. Current migrations run through schema **11**. Verification Studio used the existing schema. |
+
+The services are linked to the renamed GitHub repository. Render Free can sleep, adding cold-start time and deferring job and notification delivery until wake-up. Provider, hosting and email quotas depend on the configured plans. Deployment and migration commands are in the owner guide. [Render blueprint](render.yaml) · [Deployment guide](docs/DEPLOYMENT.md) · [Render Free behavior](https://render.com/docs/free#spinning-down-on-idle)
+
+## Known limitations and next validation
+
+- Unreadable or unusual document layouts and ambiguous payment purpose can require review. Recorded extraction scores come from small development datasets.
+- Statement imports accept up to 50 rows per batch. Live bank and card feeds and live accounting synchronization are outside the current release. Named accounting imports still need validation.
+- Groups settle in one currency. Hosted account email, OAuth and multi-user collaboration still need end-to-end validation with authorized accounts.
+- Mobile browser flows use emulation in the release evidence. Physical-device PWA installation and share behavior still need testing. Offline mode provides a reconnect screen.
+- A fresh hosted Telegram review-to-verified delivery still needs a paired test workspace. Render sleep and external provider limits can delay work. [Release evidence and remaining checks](BUILD_STATUS.md#verification-studio-release)
+
+## Repository structure
+
+```text
+apps/api/receiptor/    API, extraction graph, worker, financial logic and storage
+apps/api/tests/        Backend regression tests
+apps/web/app/          Next.js workspace, review, reconciliation and reporting
+apps/web/public/       App icons, manifest, service worker and offline shell
+apps/web/tests/        Chromium browser journeys
+docs/                 Workflows, deployment guide and release evidence
+fixtures/             Synthetic documents, bank CSV and expected fields
+scripts/              Local OCR wrapper, smoke checks and evaluation scripts
+specs/                Product requirements and release checklists
+reference/            Planning blueprint and sources
+BUILD_STATUS.md        Engineering checkpoints and measured evidence
+OWNER_SETUP.md         Provider, account and Telegram configuration
+SUBMISSION_HANDOFF.md  Release handoff and demo walkthrough
+render.yaml           Render blueprint
+```
+
+## Author, credits and AI assistance
+
+**Ashutosh Tanguria · IIT Kharagpur** built Receiptor AI as a solo project for the **Edvinci AI Hackathon 2026**. The project received extensive assistance from ChatGPT, Claude and OpenAI Codex. ChatGPT and Codex supported engineering, debugging, tests, evaluation, deployment preparation and documentation. Claude supplied the initial planning blueprint. Gemini is recorded in live application inference and evaluation, alongside the documented Groq and OpenRouter routes. [Planning blueprint](reference/Claude-original-blueprint.md) · [Edvinci disclosure rules](https://www.edvinci.com/hackathons/edvinci-ai-hackathon-2026/rules)
+
+The project credits the libraries listed above, Frankfurter, Supabase and the Telegram Bot API. Synthetic documents and labels come from the project fixtures and release layout challenges. Inter and Instrument Serif are distributed under the SIL Open Font License. [Source and API references](reference/SOURCES.md) · [Fixture notes](fixtures/README.md)
